@@ -27,7 +27,7 @@ from typing import Iterable
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
-DEFAULT_FONT_MATH = "Cambria Math"
+DEFAULT_FONT_MATH = "STIX Two Math"
 
 DEFAULT_UPRIGHT_TOKENS = frozenset({
     "max", "min", "log", "ln", "exp", "lim", "det", "sin", "cos", "tan",

@@ -356,6 +356,9 @@ class TestPanDocxPipeline(unittest.TestCase):
                 rep_md = auditor.audit_docx(md_out)
                 self.assertEqual(rep_md["counts"]["FAIL"], 0, rep_md["findings"])
                 self.assertGreaterEqual(rep_md["stats"]["omml_equations"], 2)
+                import zipfile as _zf
+                with _zf.ZipFile(md_out) as zf:
+                    self.assertIn('m:val="STIX Two Math"', zf.read("word/settings.xml").decode("utf-8"))
 
             tex_in = d / "paper.tex"
             tex_out = d / "paper.docx"

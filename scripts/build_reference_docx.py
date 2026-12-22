@@ -474,7 +474,18 @@ def _add_footer_to_rels_and_ct(rels_bytes: bytes, ct_bytes: bytes) -> tuple[byte
     return rels_text.encode("utf-8"), ct_text.encode("utf-8"), rid
 
 
-def build_reference_docx(out_path: Path, preset: str = "ucas") -> None:
+def _patch_settings_math_font(xml_bytes: bytes, math_font: str) -> bytes:
+    """Set Word document default OMML math font (<m:mathFont>) to STIX Two Math (or custom)."""
+    text = xml_bytes.decode("utf-8")
+    if "<m:mathFont" in text:
+        import re
+        text = re.sub(r'(<m:mathFont\s+m:val=")[^"]*(")', rf"\g<1>{math_font}\g<2>", text, count=1)
+    elif "<m:mathPr>" in text:
+        text = text.replace("<m:mathPr>", f'<m:mathPr><m:mathFont m:val="{math_font}"/>', 1)
+    return text.encode("utf-8")
+
+
+def build_reference_docx(out_path: Path, preset: str = "ucas", math_font: str = "STIX Two Math") -> None:
     raw = subprocess.check_output(["pandoc", "--print-default-data-file", "reference.docx"])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as tf:
@@ -500,6 +511,8 @@ def build_reference_docx(out_path: Path, preset: str = "ucas") -> None:
         files["word/document.xml"] = _patch_document_page_setup(
             files["word/document.xml"], preset=preset, footer_rid=footer_rid
         )
+        if "word/settings.xml" in files:
+            files["word/settings.xml"] = _patch_settings_math_font(files["word/settings.xml"], math_font=math_font)
 
         with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
             for name, data in files.items():
@@ -511,18 +524,19 @@ def build_reference_docx(out_path: Path, preset: str = "ucas") -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Build canonical academic reference.docx templates for Pandoc.")
     ap.add_argument("--preset", choices=("ucas", "compact"), default="ucas", help="Style preset (default: ucas).")
+    ap.add_argument("--math-font", default="STIX Two Math", help="Default Word OMML math font (default: STIX Two Math).")
     ap.add_argument("--out", type=Path, default=None, help="Output .docx template path.")
     ap.add_argument("--all", action="store_true", help="Build both templates/ucas_reference.docx and templates/academic_reference.docx.")
     args = ap.parse_args(argv)
     if args.all:
-        build_reference_docx(DEFAULT_UCAS_OUT, preset="ucas")
-        print(f"Wrote {DEFAULT_UCAS_OUT} ({DEFAULT_UCAS_OUT.stat().st_size:,} bytes)")
-        build_reference_docx(DEFAULT_COMPACT_OUT, preset="compact")
-        print(f"Wrote {DEFAULT_COMPACT_OUT} ({DEFAULT_COMPACT_OUT.stat().st_size:,} bytes)")
+        build_reference_docx(DEFAULT_UCAS_OUT, preset="ucas", math_font=args.math_font)
+        print(f"Wrote {DEFAULT_UCAS_OUT} ({DEFAULT_UCAS_OUT.stat().st_size:,} bytes, math_font={args.math_font})")
+        build_reference_docx(DEFAULT_COMPACT_OUT, preset="compact", math_font=args.math_font)
+        print(f"Wrote {DEFAULT_COMPACT_OUT} ({DEFAULT_COMPACT_OUT.stat().st_size:,} bytes, math_font={args.math_font})")
         return 0
     out = args.out or (DEFAULT_UCAS_OUT if args.preset == "ucas" else DEFAULT_COMPACT_OUT)
-    build_reference_docx(out, preset=args.preset)
-    print(f"Wrote {out} ({out.stat().st_size:,} bytes)")
+    build_reference_docx(out, preset=args.preset, math_font=args.math_font)
+    print(f"Wrote {out} ({out.stat().st_size:,} bytes, math_font={args.math_font})")
     return 0
 
 

@@ -24,6 +24,7 @@ Options:
   --preset <ucas|compact> Style template preset (default: ucas = UCAS 2022 宋体小四/黑体标题/无封面;
                           compact = modern compact technical note)
   --ref <template.docx>   Custom Pandoc reference docx (overrides --preset)
+  --math-font <name>      Default Word OMML math font in settings.xml (default: STIX Two Math)
   --bib <file.bib>        BibTeX file (enables --citeproc)
   --csl <file.csl>        CSL citation style file
   --pdf                   Also produce PDF (.tex via latexmk/Win TeX Live; .md via word2pdf)
@@ -71,6 +72,7 @@ resolve_win_python() {
 
 PRESET="ucas"
 REF_DOC=""
+MATH_FONT="STIX Two Math"
 BIB_FILE=""
 CSL_FILE=""
 DO_PDF=0
@@ -94,6 +96,11 @@ while [[ $# -gt 0 ]]; do
     --ref)
       [[ $# -ge 2 ]] || { echo "pan-docx: --ref requires a path" >&2; exit 2; }
       REF_DOC="$2"
+      shift 2
+      ;;
+    --math-font)
+      [[ $# -ge 2 ]] || { echo "pan-docx: --math-font requires a font name" >&2; exit 2; }
+      MATH_FONT="$2"
       shift 2
       ;;
     --bib)
@@ -206,11 +213,50 @@ fi
 
 pandoc "$IN_ABS" "${PANDOC_ARGS[@]}"
 
-if command -v zip >/dev/null 2>&1; then
-  zip -d "$OUT_DOCX" '*/' >/dev/null 2>&1 || true
-fi
+# Post-process output .docx:
+# 1. Strip any ZIP directory entries (cloud co-editing safety)
+# 2. Inject <m:mathPr><m:mathFont m:val="..."/></m:mathPr> into word/settings.xml
+#    (Pandoc 3.x strips <m:mathPr> from --reference-doc when writing settings.xml!)
+python3 - "$OUT_DOCX" "$MATH_FONT" <<'PYEOF'
+import re, sys, tempfile, zipfile
+from pathlib import Path
 
-echo "[pan-docx] Built $OUT_DOCX ($(stat -c%s "$OUT_DOCX") bytes, preset=$PRESET)"
+docx_path = Path(sys.argv[1])
+math_font = sys.argv[2]
+
+math_pr_xml = (
+    f'<m:mathPr>'
+    f'<m:mathFont m:val="{math_font}"/>'
+    f'<m:brkBin m:val="before"/><m:brkBinSub m:val="--"/>'
+    f'<m:smallFrac m:val="0"/><m:dispDef/>'
+    f'<m:lMargin m:val="0"/><m:rMargin m:val="0"/><m:wrapRight/>'
+    f'<m:intLim m:val="subSup"/><m:naryLim m:val="undOvr"/>'
+    f'</m:mathPr>'
+)
+
+with tempfile.NamedTemporaryFile(dir=docx_path.parent, suffix=".docx", delete=False) as tf:
+    tmp_path = Path(tf.name)
+
+try:
+    with zipfile.ZipFile(docx_path, "r") as zin, zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            if item.filename.endswith("/"):
+                continue
+            data = zin.read(item.filename)
+            if item.filename == "word/settings.xml" and math_font:
+                txt = data.decode("utf-8")
+                if "<m:mathPr" in txt:
+                    txt = re.sub(r'(<m:mathFont\s+m:val=")[^"]*(")', rf"\g<1>{math_font}\g<2>", txt, count=1)
+                else:
+                    txt = txt.replace("</w:settings>", math_pr_xml + "</w:settings>", 1)
+                data = txt.encode("utf-8")
+            zout.writestr(item.filename, data)
+    tmp_path.replace(docx_path)
+finally:
+    tmp_path.unlink(missing_ok=True)
+PYEOF
+
+echo "[pan-docx] Built $OUT_DOCX ($(stat -c%s "$OUT_DOCX") bytes, preset=$PRESET, math_font=$MATH_FONT)"
 
 if [[ $NO_AUDIT -eq 0 && -x "$AUDIT_BIN" ]]; then
   "$AUDIT_BIN" "$OUT_DOCX"
