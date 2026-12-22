@@ -2,7 +2,7 @@
 _Last updated: 2026-12-22_
 
 ## Status
-`sci-kit` (`main`) bundles 5 owned skills (`sci-kit` router, `physics-paper-craft`, `paper-figure-style`, `origin-ppt-ole`, `research-talk-ppt`), 5 local CLIs (`bin/oa-prior-art`, `bin/lint-manuscript`, `bin/pan-docx`, `bin/audit-docx-omml`, `bin/word2pdf`), and 5 templates (`templates/ucas_reference.docx`, `templates/academic_reference.docx`, `templates/ucas_article.tex`, `templates/ucas_note.typ`, `templates/touying_talk.typ`), with `scripts/doctor.py --check-win` passing 52/52 checks and `tests/test_sci_kit.py` passing 11/11 tests.
+`sci-kit` (`main`) bundles 5 owned skills (`sci-kit` router, `physics-paper-craft`, `paper-figure-style`, `origin-ppt-ole`, `research-talk-ppt`), 5 local CLIs (`bin/oa-prior-art`, `bin/lint-manuscript`, `bin/pan-docx`, `bin/audit-docx-omml`, `bin/word2pdf`), and 5 templates (`templates/ucas_reference.docx`, `templates/academic_reference.docx`, `templates/ucas_article.tex`, `templates/ucas_note.typ`, `templates/touying_talk.typ`), with `scripts/doctor.py --check-win` passing 55/55 checks and `tests/test_sci_kit.py` passing 11/11 tests.
 
 ## Decisions
 - 2026-12-22: Dual-harness manifest (`plugin.json` for Antigravity + `.claude-plugin/plugin.json` for Claude Code `/sci-kit:<skill>`) plus `~/.agents/skills/` symlinks via `scripts/link_local.sh`, because Antigravity forbids `:` in `SKILL.md` names while Claude Code auto-namespaces plugin skills.

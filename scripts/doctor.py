@@ -111,6 +111,35 @@ def check_python_syntax(doc: Doctor) -> None:
     doc.check(not bad, f"Python syntax compile ({len(py_files)} scripts)", "; ".join(bad) if bad else "all valid")
 
 
+def check_shell_syntax(doc: Doctor) -> None:
+    sh_files = [
+        REPO_ROOT / "bin/lint-manuscript",
+        REPO_ROOT / "bin/word2pdf",
+        REPO_ROOT / "bin/audit-docx-omml",
+        REPO_ROOT / "bin/pan-docx",
+        REPO_ROOT / "scripts/link_local.sh",
+        REPO_ROOT / ".githooks/pre-commit",
+    ]
+    existing = [p for p in sh_files if p.is_file()]
+    bad: list[str] = []
+    for p in existing:
+        res = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
+        if res.returncode != 0:
+            bad.append(f"{p.relative_to(REPO_ROOT)}: {res.stderr.strip()}")
+    doc.check(not bad, f"Shell syntax check ({len(existing)} scripts)", "; ".join(bad) if bad else "all valid")
+
+
+def _has_disable_model_invocation(skill_md: Path) -> bool:
+    text = skill_md.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")
+    if not text.startswith("---\n"):
+        return False
+    end = text.find("\n---\n", 4)
+    if end < 0:
+        return False
+    frontmatter = text[4:end]
+    return bool(re.search(r"(?m)^disable-model-invocation\s*:\s*true\s*$", frontmatter))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Health check for sci-kit plugin, skills, CLIs, books, and Python deps.")
     ap.add_argument("--repo-only", action="store_true", help="CI/pre-commit mode: validate manifests, syntax, portability, and repo CLI --help without requiring local mounts.")
@@ -132,9 +161,10 @@ def main() -> int:
     missing_owned = [s for s in owned_skills if not (REPO_ROOT / "skills" / s / "SKILL.md").is_file()]
     doc.check(not missing_owned, f"Owned skill SKILL.md ({len(owned_skills) - len(missing_owned)}/{len(owned_skills)})", ", ".join(missing_owned) if missing_owned else "all present")
 
-    # 2. Repo portability, secrets & Python syntax
+    # 2. Repo portability, secrets & Python/Shell syntax
     check_portability_and_secrets(doc)
     check_python_syntax(doc)
+    check_shell_syntax(doc)
 
     # 3. Repo CLI & script --help smoke tests (directly against REPO_ROOT)
     smoke_cmds = [
@@ -180,14 +210,31 @@ def main() -> int:
     # 5. Referenced external & companion skills
     deps = json.loads((REPO_ROOT / "dependencies.json").read_text(encoding="utf-8"))
     missing_refs: list[str] = []
+    drifted_manual: list[str] = []
     total_refs = 0
+    total_manual = 0
     for grp in ("companion_repos", "external_skills"):
         for item in deps.get(grp, []):
             total_refs += 1
             lp = Path(item["local_path"]).expanduser()
-            if not (lp / "SKILL.md").is_file():
+            skill_md = lp / "SKILL.md"
+            if not skill_md.is_file():
                 missing_refs.append(f"{item['name']} ({lp})")
+                continue
+            if str(item.get("invocation", "")).lower().startswith("manual"):
+                total_manual += 1
+                if not _has_disable_model_invocation(skill_md):
+                    drifted_manual.append(item["name"])
     doc.check(not missing_refs, f"Referenced skills ({total_refs - len(missing_refs)}/{total_refs})", ", ".join(missing_refs) if missing_refs else "all present")
+    doc.check(
+        not drifted_manual,
+        f"Manual-only skills disable-model-invocation ({total_manual - len(drifted_manual)}/{total_manual})",
+        ("missing flag (upstream overwrite?): " + ", ".join(drifted_manual)) if drifted_manual else "all locked",
+    )
+    ppt_guard = HOME / ".agents/skills/ppt-master/scripts/attribution_guard.py"
+    if ppt_guard.is_file():
+        res = subprocess.run([sys.executable, str(ppt_guard)], capture_output=True, text=True, timeout=15)
+        doc.check(res.returncode == 0, "ppt-master attribution_guard.py", "OK" if res.returncode == 0 else res.stderr.strip()[:120])
 
     # 6. Local CLI symlinks
     for cli in ("oa-prior-art", "lint-manuscript", "word2pdf", "audit-docx-omml", "pan-docx"):

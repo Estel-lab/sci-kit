@@ -1,9 +1,11 @@
-# Research Talk Scene Presets, User Prompts & `ppt-master` Handoff Templates
+# Research Talk Scene Presets, User Prompts & Render Handoff Templates
 
 > Distilled from the user's real physics/semiconductor presentation workflows
 > (Paper 1 SST/JEM Storyline & Publishability, Paper 2 PRL Dual-Layer
 > Cross-Disciplinary Deck, Origin OLE Review Packs, and `basic-memory`
 > preferences). Load **only the 1 preset** matching the user's current talk.
+> **Global default**: start on **Route A (`Typst + Touying`)** unless editable
+> `.pptx` or live `Origin95.Graph` OLE is explicitly required (Route B `/ppt-master`).
 
 ---
 
@@ -17,14 +19,18 @@
      rule because all items converge on **one** unifying claim; archival
      `outline-and-ole-pack` and `BACKUP SLIDE` stay strictly 1 figure or 1 Q&A
      topic per slide.
-1. **`ppt-master` Confirmation & Geometry Audit Gate**:
-   - Use **`ppt-master` Guided Mode** whenever visual direction, palette, or
-     outline matters — **do not skip the web style/constraint confirmation UI**
-     even if the user mentions a rough style preference. Only use **Quick Mode**
-     when the user explicitly requests speed / skip-confirmation (e.g., urgent
-     lab meeting).
-   - After rendering `.pptx`, convert to PDF/PNG and run a geometric visual QA
-     pass checking text overlap, clipping, margin safety, and native math.
+1. **Route Selection & Geometry Audit Gate**:
+   - **Default (Route A)**: render fast drafts, lab meetings, journal clubs, and
+     PDF-only talks with `Typst + Touying` (`~/src/sci-kit/templates/touying_talk.typ`,
+     optional `/seaslides-typst-slides-skill`, `/typst-science`, `/tylina`).
+   - **Route B (`/ppt-master`, explicit `.pptx` / Origin OLE only)**: use
+     **Guided Mode** whenever visual direction, palette, or outline matters —
+     **do not skip the web style/constraint confirmation UI** even if the user
+     mentions a rough style preference. Only use **Quick Mode** when the user
+     explicitly requests speed / skip-confirmation.
+   - After rendering `.pptx`, convert to PDF/PNG and run `audit_pptx_deck.py` +
+     geometric visual QA checking text overlap, clipping, margin safety, and
+     native math.
 2. **Color Coherence With Paper Figures**:
    - Inherit the paper's locked figure palette rather than inventing a clashing
      slide theme (e.g., `origin_arch_a`: `#606060 / #1B83FE / #FB4E48 / #8B46C8`,
@@ -52,7 +58,7 @@
   literature, and target-journal fit (e.g., SST / JEM / APL / IEEE TED / PRL)
   to advisor or collaborators.
 - **Length**: **12–16 main slides** + 2–4 backup slides.
-- **`ppt-master` route**: Guided Mode (confirm style & outline).
+- **Default render route**: Route A (`Typst + Touying` draft/PDF to lock storyline) → escalate to Route B (`/ppt-master` Guided Mode) when final editable `.pptx` is needed.
 - **Fixed 3-Part Slide Spine**:
   1. **Slide 1 (Cover)**: Paper title + **One-Sentence Thesis box** + 3-Part roadmap.
   2. **Part I · 动机与核心矛盾 (Slides 2–4)**:
@@ -78,7 +84,7 @@
   talks where listeners include non-specialists or undergraduates alongside
   senior physics reviewers.
 - **Length**: **14–18 main slides** + 2–4 `BACKUP SLIDE`s.
-- **`ppt-master` route**: Guided Mode.
+- **Default render route**: Route A (`Typst + Touying` fast draft / PDF) → escalate to Route B (`/ppt-master` Guided Mode) when editable `.pptx` is requested.
 - **Fixed Dual-Layer Progressive Spine**:
   1. **Slide 1 (Cover)**: Accessible title + **3-Sentence Plain-Physics Thesis**.
   2. **Slide 2 (Zero-Barrier Physical Primer)**: Dedicated **pure-physics mechanism schematic** (energy bands / trajectories / distribution image — **zero forced everyday-life analogies**).
@@ -103,7 +109,7 @@
   co-authors where every main plot must be double-clickable in PowerPoint via
   OriginPro (`Origin95.Graph` OLE).
 - **Length**: **10–15 slides** (Cover + Outline + Fig. 1–N + Supp S1–SK + OPJU Inventory).
-- **`ppt-master` route**: Quick or Guided Mode (clean minimalist white theme) → **mandatory handoff to `origin-ppt-ole`**.
+- **Default render route**: **Route B (`/ppt-master` Quick or Guided Mode, clean minimalist white theme) → mandatory handoff to `origin-ppt-ole`** (live OriginPro OLE requires `.pptx`).
 - **Fixed Slide Spine**:
   1. **Slide 1 (Cover)**: Paper title, target journal, frozen dataset tag, OriginPro version tag.
   2. **Slide 2 (Physics-Driven Outline)**: 5-section outline anchored to `Fig. 1–N` & `S1–SK` + core tension + 4 tests.
@@ -122,8 +128,7 @@
 - **When to use**: Weekly/bi-weekly group meeting reporting simulation/experiment
   progress, debugging anomalies, or aligning on the next research decision.
 - **Length**: **8–14 main slides** + 2–5 backup slides.
-- **`ppt-master` route**: Quick Mode (fast turnaround) unless user asks to review
-  the outline first.
+- **Default render route**: **Route A (`Typst + Touying` PDF)** for fastest iteration; use Route B (`/ppt-master` Quick Mode) only if editable `.pptx` is requested.
 - **Fixed Slide Spine**:
   1. **Slide 1 (Title + Bottom-Line Up Front)**: 1-sentence progress verdict & today's decision question.
   2. **Slide 2 (Last-Meeting Open Question / Hypothesis)**: Skip textbook intro; jump directly to the open physical question or blocker.
@@ -141,7 +146,7 @@
 - **When to use**: Presenting a single landmark or recent paper to the group and
   evaluating how its method/findings relate to our own research.
 - **Length**: **10–14 main slides** + 2–4 backup slides.
-- **`ppt-master` route**: Quick Mode (or Guided Mode for formal seminar).
+- **Default render route**: **Route A (`Typst + Touying` PDF)**; use Route B (`/ppt-master` Quick or Guided Mode) only if editable `.pptx` is requested.
 - **Fixed Slide Spine**:
   1. **Slide 1 (Cover)**: Paper title, full citation (`Author et al., Journal Year, DOI`), 1-sentence core claim.
   2. **Slide 2 (Problem & Historical Context)**: What gap the authors targeted (with red-box crop of their introduction claim).
@@ -159,15 +164,15 @@
 Two sizing sub-modes sharing the same rigorous spine:
 - **`conference` sub-mode** (10–15 min): **10–14 main slides** + **4–8 hidden backup slides** (~1 min/slide; razor-sharp 20% hook/gap → 20% model → 45% 2–3 decisive results → 15% criteria).
 - **`defense` sub-mode** (30–45 min): **25–35 main slides** + **10–20 hidden backup slides** organized by anticipated committee Q&A topic (prior-art red-box gap map → methodology/validation → 2–3 work packages → unified physical criteria & milestones + optional `ole_slots.json`).
-- **`ppt-master` route**: Guided Mode (mandatory outline + Ghost-Deck + style confirmation).
+- **Default render route**: Route A (`Typst + Touying`) to lock Ghost-Deck & PDF → escalate to Route B (`/ppt-master` Guided Mode) if venue/committee requires editable `.pptx`.
 - **User 1-Line Starter Prompt**:
   > 按 `research-talk-ppt` 的 `conference-defense`（`<conference 15min / defense 35min>`）预设，基于 `<论文/开题材料>` 做一份正式汇报 PPT：严格执行结论式标题与 Ghost-Deck 逻辑检查，把次要推导和预判评委 Q&A 放进隐藏备份页，结尾页定格核心物理判据。
 
 ---
 
-## Standardized `talk_blueprint.md` Handoff Template (Passed to `ppt-master`)
+## Standardized `talk_blueprint.md` Handoff Template (Route A & Route B)
 
-Always write this compact blueprint before invoking `ppt-master`:
+Always write this compact blueprint before rendering (Route A `Typst + Touying` or Route B `/ppt-master`):
 
 ```markdown
 # Talk Blueprint: <Deck Title>
@@ -176,7 +181,7 @@ Always write this compact blueprint before invoking `ppt-master`:
 - **Audience & Register**: `<domain specialists | cross-disciplinary / undergrad>` · `<ZH / EN / Bilingual>`
 - **Target Duration & Budget**: `<X min>` · `<M main slides + B backup slides>`
 - **Palette Contract**: `<origin_arch_a (#606060/#1B83FE/#FB4E48/#8B46C8) | lab_classic_quartet | custom>` on clean `#FFFFFF` canvas
-- **`ppt-master` Route**: `<Guided Mode (web style confirm) | Quick Mode>`
+- **Render Route**: `<Route A: Typst + Touying (default) | Route B: /ppt-master (Guided | Quick)>`
 - **Origin OLE Post-Pass**: `<None | Yes -> see ole_slots.json>`
 
 ## Ghost-Deck Title Check (Read Titles Alone)

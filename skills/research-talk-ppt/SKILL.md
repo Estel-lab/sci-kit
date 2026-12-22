@@ -6,18 +6,20 @@ description: >-
   defenses, and cross-disciplinary research seminars). Enforces action titles
   and the Ghost-Deck logic test, fidelity-first anti-fabrication gates,
   original-paper red-box evidence cropping, low-density exhibit discipline,
-  hidden backup slides, source-traced speaker notes, and clean handoff to
-  `ppt-master` (rendering/OMML), `pptx` (QA/surgical edits), and
-  `origin-ppt-ole` (live OriginPro OLE). Use when building or
-  critiquing any research talk or paper-to-slides presentation.
+  hidden backup slides, and source-traced speaker notes. Defaults to Route A
+  (`Typst + Touying`, optional Tylina polish) for fast drafts and PDF talks;
+  hands off to Route B (`/ppt-master`, `pptx`, `origin-ppt-ole`) only when
+  editable `.pptx` or live OriginPro OLE is explicitly requested. Use when
+  building or critiquing any research talk or paper-to-slides presentation.
 ---
 
 # Research Talk PPT
 
 Academic presentation **architecture, fidelity, and handoff layer**. This skill
 controls *what goes on every slide, why it is there, and how evidence is
-verified* — then delegates visual layout/rendering to `ppt-master` (or light
-edits/QA to `pptx`) rather than duplicating rendering rules.
+verified* — defaulting to **Route A (`Typst + Touying`)** for fast drafts and
+PDF talks, and delegating to **Route B (`/ppt-master` + `pptx` +
+`origin-ppt-ole`)** only when editable `.pptx` or live OriginPro OLE is needed.
 
 ## Boundary With Companion Skills
 

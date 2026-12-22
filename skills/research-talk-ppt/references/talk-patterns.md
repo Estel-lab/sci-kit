@@ -75,11 +75,13 @@ sub-field, or undergraduates:
 
 ---
 
-## 4. LaTeX Beamer Fallback Note
+## 4. Render-Backend Fallback Note (`Typst + Touying` vs `/ppt-master` vs Beamer)
 
-Most live talks use editable `.pptx` via `ppt-master`. Only switch to LaTeX
-Beamer when the user explicitly requests `.tex` / PDF Beamer (e.g., equation-
-heavy theoretical physics seminars):
+Routine drafts, lab meetings, journal clubs, and PDF-only talks default to
+**Route A (`Typst + Touying` via `~/src/sci-kit/templates/touying_talk.typ`)**.
+Escalate to **Route B (`/ppt-master`)** only when an editable `.pptx` or live
+`Origin95.Graph` OLE is explicitly required. Switch to LaTeX Beamer only when
+the user explicitly requests `.tex` / Beamer:
 - Keep the exact same Action Title, Ghost-Deck, Single-Exhibit, and Backup
   Slide rules (`\appendix` for backup frames).
 - Use `metropolis` or clean minimal themes with generous whitespace and
