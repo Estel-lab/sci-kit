@@ -140,7 +140,11 @@ early drafts** (saves ~70% tokens vs SVG-to-PPTX and compiles in ~0.2 s):
 
 1. Start from `~/src/sci-kit/templates/touying_talk.typ` (`@preview/touying:0.6.1`,
    16:9 `#FFFFFF` canvas, Action Title bar, `exhibit-layout`, `takeaway-box`,
-   `speaker-note`, and amber `backup-slide` after `#show: appendix`).
+   `speaker-note`, and amber `backup-slide` after `#show: appendix`). For multi-slide
+   generation or advanced Touying layouts, load companion skills on demand:
+   `/seaslides-typst-slides-skill` (Quick Mode on existing theme, or Full Mode),
+   `/typst-science` (source-faithful physics notation & units), and `/tylina`
+   (when coediting/previewing inside the Tylina desktop/web editor).
 2. Compile / live-preview with `typst compile talk.typ talk.pdf` (or
    `typst watch talk.typ talk.pdf`), and optionally refine visuals interactively
    in **Tylina**.

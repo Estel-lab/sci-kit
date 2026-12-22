@@ -95,6 +95,27 @@
       "invocation": "manual (/academic-figure-patterns)",
       "role": "Deep chart-form pattern library & anti-patterns (core Tier 1/SPEC gates integrated into paper-figure-style)",
       "local_path": "~/.agents/skills/academic-figure-patterns"
+    },
+    {
+      "name": "seaslides-typst-slides-skill",
+      "invocation": "manual (/seaslides-typst-slides-skill)",
+      "role": "Official Touying/Typst slide generation engine (Full + Quick Mode, PDF/PNG/PPTX export) backing research-talk-ppt Route A",
+      "local_path": "~/.agents/skills/seaslides-typst-slides-skill",
+      "install_hint": "npx -y skills add touying-typ/seaslides --skill seaslides-typst-slides-skill -g -y"
+    },
+    {
+      "name": "tylina",
+      "invocation": "manual (/tylina)",
+      "role": "Official Tylina Typst editor coediting, live preview, validation, and package/template discovery",
+      "local_path": "~/.agents/skills/tylina",
+      "install_hint": "npx -y skills add tylina/tylina-skill --skill tylina -g -y"
+    },
+    {
+      "name": "typst-science",
+      "invocation": "manual (/typst-science)",
+      "role": "Source-faithful scientific & engineering Typst typesetting (units, constants, equations, zero fabrication)",
+      "local_path": "~/.agents/skills/typst-science",
+      "install_hint": "npx -y skills add tylina/tylina-skill --skill typst-science -g -y"
     }
   ]
 }

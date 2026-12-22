@@ -60,6 +60,9 @@ academic skill or CLI without memorizing individual names.
 - `/scientific-figure-editor` — Deep multi-panel pruning reference (`references/composition.md`).
 - `/academic-figure-patterns` — Deep chart-form pattern library (`docs/CLAIM_TO_PATTERN.md`, `patterns/`).
 - `/gorden-ppt-skill` — 21 built-in Chinese PPT templates or fixed-template text swap.
+- `/seaslides-typst-slides-skill` — Official Touying/Typst slide engine (Quick Mode & Full Mode, backing `research-talk-ppt` Route A).
+- `/tylina` — Official Tylina Typst live-editor coediting, page preview, and validation.
+- `/typst-science` — Source-faithful scientific/engineering Typst notation, units, and equations.
 
 ## Quick Dispatch Rule
 
