@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Offline regression test suite for sci-kit manifests, scripts, and auditors."""
+
+from __future__ import annotations
+
+import base64
+import importlib.machinery
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Tiny valid 1x1 PNG bytes for offline gallery tests
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+def _load_module(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+class TestRepoGuardrails(unittest.TestCase):
+    def test_doctor_repo_only_passes(self) -> None:
+        res = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts/doctor.py"), "--repo-only"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, f"doctor --repo-only failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("FAIL=0", res.stdout)
+
+    def test_manifests_match_owned_skills(self) -> None:
+        ag = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+        cc = json.loads((REPO_ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(ag["skills"], cc["skills"])
+        for rel in ag["skills"]:
+            self.assertTrue((REPO_ROOT / rel / "SKILL.md").is_file(), f"Missing SKILL.md for {rel}")
+
+
+class TestOaPriorArtOffline(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("oa_prior_art_mod", REPO_ROOT / "bin/oa-prior-art")
+
+    def test_parse_and_format_bibtex_roundtrip(self) -> None:
+        sample = """
+        @article{mcintyre1966,
+          author = {McIntyre, R. J.},
+          title = {Multiplication Noise in Uniform Avalanche Diodes},
+          journal = {IEEE Transactions on Electron Devices},
+          year = {1966},
+          volume = {13},
+          pages = {164--168},
+          doi = {10.1109/t-ed.1966.15651}
+        }
+        """
+        entries = self.mod.parse_bibtex(sample)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["_key"], "mcintyre1966")
+        self.assertEqual(self.mod.normalize_doi(entries[0]["doi"]), "10.1109/t-ed.1966.15651")
+
+        rec = self.mod.make_record(
+            source="crossref",
+            title="Multiplication Noise in Uniform Avalanche Diodes",
+            authors=["R. J. McIntyre"],
+            year=1966,
+            venue="IEEE Transactions on Electron Devices",
+            doi="10.1109/t-ed.1966.15651",
+            volume="13",
+            pages="164-168",
+        )
+        bib = self.mod.format_bibtex(rec)
+        self.assertIn("@article{", bib)
+        self.assertIn("10.1109/t-ed.1966.15651", bib)
+        self.assertIn("1966", bib)
+
+
+class TestPhysicsProseAuditor(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module(
+            "audit_physics_prose_mod",
+            REPO_ROOT / "skills/physics-paper-craft/scripts/audit_physics_prose.py",
+        )
+
+    def test_flags_recital_coinages_and_skips_caption_decimals(self) -> None:
+        sample = (
+            "Fig. 2a shows the gain versus bias for all four devices.\n\n"
+            "This is a game-changer with 受限轻尾 behavior. "
+            "It is worth noting that the model has 1.23, 2.34, 3.45, 4.56, 5.67, 6.78, and 7.89 values.\n\n"
+            "**Fig. 2.** Gain curves at 1.11, 2.22, 3.33, 4.44, 5.55, 6.66, 7.77 V.\n"
+        )
+        rep = self.mod.audit_prose(sample)
+        rules = {f["rule"] for f in rep["findings"]}
+        self.assertIn("CURVE-RECITAL-OPENER", rules)
+        self.assertIn("BANNED-COINAGE-OR-JARGON", rules)
+        self.assertIn("OVER-DEFENSIVE-CLICHE", rules)
+        self.assertIn("NUMERIC-DENSITY-HIGH", rules)
+        # Ensure only the body paragraph (not the **Fig. 2.** caption) triggered NUMERIC-DENSITY-HIGH
+        dec_findings = [f for f in rep["findings"] if f["rule"] == "NUMERIC-DENSITY-HIGH"]
+        self.assertEqual(len(dec_findings), 1)
+
+
+class TestStyleGalleryFromDir(unittest.TestCase):
+    def test_from_dir_auto_attaches_default_palettes(self) -> None:
+        script = REPO_ROOT / "skills/paper-figure-style/scripts/build_style_gallery.py"
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "origin_arch_a").mkdir()
+            (d / "lab_classic_quartet").mkdir()
+            (d / "origin_arch_a" / "fig1.png").write_bytes(TINY_PNG)
+            (d / "lab_classic_quartet" / "fig1.png").write_bytes(TINY_PNG)
+            out_html = d / "gallery.html"
+            res = subprocess.run(
+                [sys.executable, str(script), "--from-dir", str(d), "--stage", "palette", "--out", str(out_html)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            html = out_html.read_text(encoding="utf-8")
+            self.assertIn("#1B83FE", html)
+            self.assertIn("#386CB0", html)
+            self.assertIn("grayscale", html.lower())
+
+
+class TestFigureLayoutAuditor(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            import matplotlib  # noqa: F401
+            cls.has_mpl = True
+        except Exception:
+            cls.has_mpl = False
+        cls.mod = _load_module(
+            "audit_figure_layout_mod",
+            REPO_ROOT / "skills/paper-figure-style/scripts/audit_figure_layout.py",
+        )
+
+    def test_clean_plot_ignores_offrange_ghost_ticks_and_dirty_plot_fails(self) -> None:
+        if not self.has_mpl:
+            self.skipTest("matplotlib not installed")
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        # Clean plot with exact limits where Matplotlib often creates off-range ghost ticks
+        fig, ax = plt.subplots(figsize=(3.4, 2.5), constrained_layout=True)
+        ax.plot([0.0, 1.0, 2.0], [0.0, 2.0, 4.0], label="Model")
+        ax.set_xlim(0.0, 2.0)
+        ax.set_ylim(0.0, 4.0)
+        ax.set_xlabel("Bias (V)", fontsize=8)
+        ax.set_ylabel("Gain", fontsize=8)
+        ax.tick_params(labelsize=7.5)
+        ax.legend(fontsize=7.5, frameon=False)
+        clean_rep = self.mod.audit_figure(fig, min_font_pt=7.0)
+        plt.close(fig)
+        self.assertEqual(clean_rep["counts"]["FAIL"], 0, f"Unexpected clean failures: {clean_rep['findings']}")
+
+        # Dirty plot: tiny font + non-zero bar baseline
+        fig2, ax2 = plt.subplots(figsize=(3.4, 2.5))
+        ax2.bar(["A", "B"], [10.0, 12.0])
+        ax2.set_ylim(8.0, 14.0)
+        ax2.set_xlabel("Condition", fontsize=4.5)
+        dirty_rep = self.mod.audit_figure(fig2, min_font_pt=7.0)
+        plt.close(fig2)
+        dirty_rules = {f["rule"] for f in dirty_rep["findings"]}
+        self.assertGreater(dirty_rep["counts"]["FAIL"], 0)
+        self.assertTrue(any("FONT" in r for r in dirty_rules), f"Expected font finding in {dirty_rules}")
+        self.assertIn("BAR-ZERO-ORIGIN", dirty_rules)
+
+
+class TestPptxDeckAuditor(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            import pptx  # noqa: F401
+            cls.has_pptx = True
+        except Exception:
+            cls.has_pptx = False
+        cls.mod = _load_module(
+            "audit_pptx_deck_mod",
+            REPO_ROOT / "skills/research-talk-ppt/scripts/audit_pptx_deck.py",
+        )
+
+    def test_detects_bare_title_ascii_math_and_hides_backup(self) -> None:
+        if not self.has_pptx:
+            self.skipTest("python-pptx not installed")
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        with tempfile.TemporaryDirectory() as td:
+            deck = Path(td) / "sample.pptx"
+            prs = Presentation()
+            cover = prs.slides.add_slide(prs.slide_layouts[5])
+            cover.shapes.title.text = "Cover: Avalanche Noise Study"
+
+            s2 = prs.slides.add_slide(prs.slide_layouts[5])
+            s2.shapes.title.text = "Results"
+            tb = s2.shapes.add_textbox(Inches(1), Inches(2), Inches(6), Inches(1))
+            tb.text_frame.text = "Excess noise follows gamma_2 = 10^16 under TBD bias."
+
+            s3 = prs.slides.add_slide(prs.slide_layouts[5])
+            s3.shapes.title.text = "Backup: Sensitivity table confirms robustness"
+            prs.save(str(deck))
+
+            rep = self.mod.audit_deck(deck)
+            rules = {f["rule"] for f in rep["findings"]}
+            self.assertIn("GHOST-DECK-TOPIC-ONLY", rules)
+            self.assertIn("ASCII-MATH-LEAK", rules)
+            self.assertIn("UNRESOLVED-PLACEHOLDER", rules)
+            self.assertIn("SPEAKER-NOTES-EMPTY", rules)
+
+            hidden = self.mod.hide_backup_slides(deck, from_slide=3, out_path=deck)
+            self.assertEqual(hidden, 1)
+            prs2 = Presentation(str(deck))
+            self.assertEqual(prs2.slides[2]._element.get("show"), "0")
+
+
+if __name__ == "__main__":
+    unittest.main()

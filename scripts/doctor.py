@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Full-stack health check for ~/src/sci-kit (manifests, symlinks, deps, CLIs, books, tokens).
+"""Full-stack health check for sci-kit (manifests, portability, CLIs, links, deps, books, tokens).
 
 Usage:
-  python3 ~/src/sci-kit/scripts/doctor.py
-  python3 ~/src/sci-kit/scripts/doctor.py --check-win
+  python3 scripts/doctor.py --repo-only     # CI / pre-commit safe (no local mounts required)
+  python3 scripts/doctor.py                 # Full local WSL/Linux check
+  python3 scripts/doctor.py --check-win     # Also check Windows Miniconda + OriginPro COM
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import py_compile
+import re
 import shutil
 import stat
 import subprocess
@@ -19,6 +22,24 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOME = Path.home()
+
+# Patterns forbidden in tracked repository files (constructed dynamically so this file stays clean)
+FORBIDDEN_PATH_RE = re.compile(
+    r"("
+    + r"/home/" + r"estel"
+    + r"|/mnt/c/Users/" + r"Estel"
+    + r"|/mnt/e/" + r"LiuSN"
+    + r"|paper-figure-" + r"origin-ppt"
+    + r")"
+)
+FORBIDDEN_SECRET_RE = re.compile(
+    r"("
+    + r"(?:gh" + r"p_|gh" + r"o_)[A-Za-z0-9_]{16,}"
+    + r"|sk-[A-Za-z0-9]{16,}"
+    + r"|AIza[0-9A-Za-z_-]{20,}"
+    + r"|AKIA[0-9A-Z]{16}"
+    + r")"
+)
 
 
 class Doctor:
@@ -39,52 +60,85 @@ class Doctor:
             print(f"[FAIL] {label}" + (f" — {detail}" if detail else ""))
 
 
+def _tracked_files() -> list[Path]:
+    res = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files"],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode == 0:
+        return [REPO_ROOT / ln for ln in res.stdout.splitlines() if ln.strip() and (REPO_ROOT / ln).is_file()]
+    return [
+        p for p in REPO_ROOT.rglob("*")
+        if p.is_file() and ".git" not in p.parts and "__pycache__" not in p.parts
+    ]
+
+
+def check_portability_and_secrets(doc: Doctor) -> None:
+    path_hits: list[str] = []
+    secret_hits: list[str] = []
+    for p in _tracked_files():
+        if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".pdf", ".pptx", ".opju", ".ico"}:
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        rel = str(p.relative_to(REPO_ROOT))
+        if FORBIDDEN_PATH_RE.search(text):
+            path_hits.append(rel)
+        if FORBIDDEN_SECRET_RE.search(text):
+            secret_hits.append(rel)
+    doc.check(not path_hits, "No hardcoded local user paths in tracked files", ", ".join(path_hits) if path_hits else "clean")
+    doc.check(not secret_hits, "No leaked API keys/tokens in tracked files", ", ".join(secret_hits) if secret_hits else "clean")
+
+
+def check_python_syntax(doc: Doctor) -> None:
+    py_files = [
+        REPO_ROOT / "bin/oa-prior-art",
+        *sorted(REPO_ROOT.glob("scripts/*.py")),
+        *sorted(REPO_ROOT.glob("skills/*/scripts/*.py")),
+        *sorted(REPO_ROOT.glob("tests/*.py")),
+    ]
+    bad: list[str] = []
+    for p in py_files:
+        if not p.is_file():
+            continue
+        try:
+            py_compile.compile(str(p), doraise=True)
+        except Exception as exc:
+            bad.append(f"{p.relative_to(REPO_ROOT)}: {exc}")
+    doc.check(not bad, f"Python syntax compile ({len(py_files)} scripts)", "; ".join(bad) if bad else "all valid")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Health check for sci-kit plugin, skills, CLIs, books, and Python deps.")
+    ap.add_argument("--repo-only", action="store_true", help="CI/pre-commit mode: validate manifests, syntax, portability, and repo CLI --help without requiring local mounts.")
     ap.add_argument("--check-win", action="store_true", help="Also verify Windows Miniconda Python packages via winpy/python.exe.")
     args = ap.parse_args()
 
     doc = Doctor()
 
-    # 1. Manifests
+    # 1. Manifests & owned skill paths
+    owned_skills = ("sci-kit", "physics-paper-craft", "paper-figure-style", "origin-ppt-ole", "research-talk-ppt")
     for rel in ("plugin.json", ".claude-plugin/plugin.json", "dependencies.json"):
         p = REPO_ROOT / rel
         try:
-            json.loads(p.read_text(encoding="utf-8"))
-            doc.check(True, f"Manifest {rel}")
+            data = json.loads(p.read_text(encoding="utf-8"))
+            doc.check(isinstance(data, dict), f"Manifest {rel}")
         except Exception as exc:
             doc.check(False, f"Manifest {rel}", str(exc))
 
-    # 2. Plugin mount & owned skill symlinks + no duplicate dirs in ~/.gemini/config/skills
-    plug = HOME / ".gemini/config/plugins/sci-kit"
-    doc.check(plug.is_symlink() and plug.resolve() == REPO_ROOT.resolve(), "Antigravity plugin mount", str(plug))
+    missing_owned = [s for s in owned_skills if not (REPO_ROOT / "skills" / s / "SKILL.md").is_file()]
+    doc.check(not missing_owned, f"Owned skill SKILL.md ({len(owned_skills) - len(missing_owned)}/{len(owned_skills)})", ", ".join(missing_owned) if missing_owned else "all present")
 
-    owned_skills = ("sci-kit", "physics-paper-craft", "paper-figure-style", "origin-ppt-ole", "research-talk-ppt")
-    for s in owned_skills:
-        sym = HOME / ".agents/skills" / s
-        dup = HOME / ".gemini/config/skills" / s
-        doc.check(sym.is_symlink() and sym.resolve() == (REPO_ROOT / "skills" / s).resolve(), f"Shared skill link ~/.agents/skills/{s}")
-        doc.check(not dup.exists() and not dup.is_symlink(), f"No duplicate ~/.gemini/config/skills/{s}", "already mounted via plugin", warn_only=True)
+    # 2. Repo portability, secrets & Python syntax
+    check_portability_and_secrets(doc)
+    check_python_syntax(doc)
 
-    # 3. Referenced external & companion skills
-    deps = json.loads((REPO_ROOT / "dependencies.json").read_text(encoding="utf-8"))
-    missing_refs: list[str] = []
-    total_refs = 0
-    for grp in ("companion_repos", "external_skills"):
-        for item in deps.get(grp, []):
-            total_refs += 1
-            lp = Path(item["local_path"]).expanduser()
-            if not (lp / "SKILL.md").is_file():
-                missing_refs.append(f"{item['name']} ({lp})")
-    doc.check(not missing_refs, f"Referenced skills ({total_refs - len(missing_refs)}/{total_refs})", ", ".join(missing_refs) if missing_refs else "all present")
-
-    # 4. Local CLIs & script --help smoke tests
-    for cli in ("oa-prior-art", "lint-manuscript"):
-        lp = HOME / ".local/bin" / cli
-        doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
-
+    # 3. Repo CLI & script --help smoke tests (directly against REPO_ROOT)
     smoke_cmds = [
-        ("oa-prior-art --help", [str(HOME / ".local/bin/oa-prior-art"), "--help"]),
+        ("oa-prior-art --help", ["python3", str(REPO_ROOT / "bin/oa-prior-art"), "--help"]),
         ("extract_palette.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/extract_palette.py"), "--help"]),
         ("build_style_gallery.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/build_style_gallery.py"), "--help"]),
         ("audit_figure_layout.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/audit_figure_layout.py"), "--help"]),
@@ -100,7 +154,38 @@ def main() -> int:
         except Exception as exc:
             doc.check(False, f"CLI smoke: {label}", str(exc))
 
-    # 5. WSL Python packages & Vale
+    if args.repo_only:
+        print(f"\nSummary (--repo-only): PASS={doc.ok}, WARN={doc.warn}, FAIL={doc.fail}")
+        return 1 if doc.fail > 0 else 0
+
+    # 4. Plugin mount & owned skill symlinks + no duplicate dirs in ~/.gemini/config/skills
+    plug = HOME / ".gemini/config/plugins/sci-kit"
+    doc.check(plug.is_symlink() and plug.resolve() == REPO_ROOT.resolve(), "Antigravity plugin mount", str(plug))
+
+    for s in owned_skills:
+        sym = HOME / ".agents/skills" / s
+        dup = HOME / ".gemini/config/skills" / s
+        doc.check(sym.is_symlink() and sym.resolve() == (REPO_ROOT / "skills" / s).resolve(), f"Shared skill link ~/.agents/skills/{s}")
+        doc.check(not dup.exists() and not dup.is_symlink(), f"No duplicate ~/.gemini/config/skills/{s}", "already mounted via plugin", warn_only=True)
+
+    # 5. Referenced external & companion skills
+    deps = json.loads((REPO_ROOT / "dependencies.json").read_text(encoding="utf-8"))
+    missing_refs: list[str] = []
+    total_refs = 0
+    for grp in ("companion_repos", "external_skills"):
+        for item in deps.get(grp, []):
+            total_refs += 1
+            lp = Path(item["local_path"]).expanduser()
+            if not (lp / "SKILL.md").is_file():
+                missing_refs.append(f"{item['name']} ({lp})")
+    doc.check(not missing_refs, f"Referenced skills ({total_refs - len(missing_refs)}/{total_refs})", ", ".join(missing_refs) if missing_refs else "all present")
+
+    # 6. Local CLI symlinks
+    for cli in ("oa-prior-art", "lint-manuscript"):
+        lp = HOME / ".local/bin" / cli
+        doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
+
+    # 7. WSL Python packages & Vale
     wsl_mods = ["matplotlib", "pymupdf", "pptx", "lxml", "PIL", "yaml", "cmcrameri", "palettable", "tol_colors", "scienceplots", "tueplots", "pathops", "uharfbuzz", "xlsxwriter"]
     missing_mods = []
     for m in wsl_mods:
@@ -111,7 +196,7 @@ def main() -> int:
     doc.check(not missing_mods, f"WSL Python packages ({len(wsl_mods) - len(missing_mods)}/{len(wsl_mods)})", ", ".join(missing_mods) if missing_mods else "all installed")
     doc.check(shutil.which("vale") is not None, "Vale linter binary", shutil.which("vale") or "not on PATH", warn_only=True)
 
-    # 6. NASA ADS token & permissions
+    # 8. NASA ADS token & permissions
     ads_file = HOME / ".config/oa-prior-art/ads_token"
     has_env = bool(os.environ.get("ADS_API_KEY") or os.environ.get("NASA_ADS_TOKEN"))
     if ads_file.is_file():
@@ -121,7 +206,7 @@ def main() -> int:
     else:
         doc.check(has_env, "NASA ADS token", "env set" if has_env else "not configured (optional)", warn_only=True)
 
-    # 7. Local 6-book corpus via book_lookup.py
+    # 9. Local 6-book corpus via book_lookup.py
     lookup_py = HOME / "src/sci-writing-craft/scripts/book_lookup.py"
     if lookup_py.is_file():
         res = subprocess.run(["python3", str(lookup_py), "--list"], capture_output=True, text=True)
@@ -130,7 +215,7 @@ def main() -> int:
     else:
         doc.check(False, "sci-writing-craft book_lookup.py", str(lookup_py), warn_only=True)
 
-    # 8. Optional Windows Miniconda check
+    # 10. Optional Windows Miniconda check
     if args.check_win:
         candidates: list[Path] = []
         if os.environ.get("WIN_PYTHON"):

@@ -28,4 +28,10 @@ chmod +x "$REPO_ROOT/bin/oa-prior-art" "$REPO_ROOT/bin/lint-manuscript"
 ln -sfn "$REPO_ROOT/bin/oa-prior-art" "$HOME/.local/bin/oa-prior-art"
 ln -sfn "$REPO_ROOT/bin/lint-manuscript" "$HOME/.local/bin/lint-manuscript"
 
-echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit and linked 5 skills + 2 CLIs."
+# 5. Wire repo pre-commit hook (doctor --repo-only + unittest)
+if [[ -d "$REPO_ROOT/.githooks" && -d "$REPO_ROOT/.git" ]]; then
+  chmod +x "$REPO_ROOT/.githooks/pre-commit"
+  git -C "$REPO_ROOT" config core.hooksPath .githooks
+fi
+
+echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit, linked 5 skills + 2 CLIs, and enabled .githooks."
