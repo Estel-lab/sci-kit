@@ -78,7 +78,7 @@ def check_portability_and_secrets(doc: Doctor) -> None:
     path_hits: list[str] = []
     secret_hits: list[str] = []
     for p in _tracked_files():
-        if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".pdf", ".pptx", ".opju", ".ico"}:
+        if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".pdf", ".pptx", ".docx", ".opju", ".ico"}:
             continue
         try:
             text = p.read_text(encoding="utf-8", errors="ignore")
@@ -150,7 +150,11 @@ def main() -> int:
         ("audit_docx_omml.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/audit_docx_omml.py"), "--help"]),
         ("word2pdf --help", ["bash", str(REPO_ROOT / "bin/word2pdf"), "--help"]),
         ("audit-docx-omml --help", ["bash", str(REPO_ROOT / "bin/audit-docx-omml"), "--help"]),
+        ("pan-docx --help", ["bash", str(REPO_ROOT / "bin/pan-docx"), "--help"]),
+        ("build_reference_docx.py --help", ["python3", str(REPO_ROOT / "scripts/build_reference_docx.py"), "--help"]),
     ]
+    ref_docx = REPO_ROOT / "templates/academic_reference.docx"
+    doc.check(ref_docx.is_file() and ref_docx.stat().st_size > 2000, "Pandoc reference template", str(ref_docx.relative_to(REPO_ROOT)))
     for label, cmd in smoke_cmds:
         try:
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
@@ -185,7 +189,7 @@ def main() -> int:
     doc.check(not missing_refs, f"Referenced skills ({total_refs - len(missing_refs)}/{total_refs})", ", ".join(missing_refs) if missing_refs else "all present")
 
     # 6. Local CLI symlinks
-    for cli in ("oa-prior-art", "lint-manuscript", "word2pdf", "audit-docx-omml"):
+    for cli in ("oa-prior-art", "lint-manuscript", "word2pdf", "audit-docx-omml", "pan-docx"):
         lp = HOME / ".local/bin" / cli
         doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
 
@@ -200,6 +204,7 @@ def main() -> int:
     doc.check(not missing_mods, f"WSL Python packages ({len(wsl_mods) - len(missing_mods)}/{len(wsl_mods)})", ", ".join(missing_mods) if missing_mods else "all installed")
     doc.check(shutil.which("vale") is not None, "Vale linter binary", shutil.which("vale") or "not on PATH", warn_only=True)
     doc.check(shutil.which("pandoc") is not None, "Pandoc binary (native OMML)", shutil.which("pandoc") or "not on PATH", warn_only=True)
+    doc.check(shutil.which("latexmk") is not None, "latexmk binary (.tex -> PDF)", shutil.which("latexmk") or "not installed (optional)", warn_only=True)
 
     # 8. NASA ADS token & permissions
     ads_file = HOME / ".config/oa-prior-art/ads_token"

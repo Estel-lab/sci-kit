@@ -312,5 +312,55 @@ class TestOmmlHelperAndDocxAuditor(unittest.TestCase):
             self.assertIn("TABLE-SOLID-SHADING", rules)
 
 
+class TestPanDocxPipeline(unittest.TestCase):
+    def test_md_and_tex_produce_clean_omml_docx(self) -> None:
+        import shutil
+
+        if shutil.which("pandoc") is None:
+            self.skipTest("pandoc not installed")
+        pan_docx = REPO_ROOT / "bin/pan-docx"
+        auditor = _load_module(
+            "audit_docx_omml_mod2",
+            REPO_ROOT / "skills/physics-paper-craft/scripts/audit_docx_omml.py",
+        )
+        md_sample = (
+            "# 推导测试\n\n"
+            "给定行内逆矩阵 $(I - Q(m\\alpha))^{-1}$ 与分支方程：\n\n"
+            "$$h_m(s) = \\begin{cases} \\sum_j a_j, & \\mathrm{M2a}, \\\\ \\sum_j b_j, & \\mathrm{M2b}. \\end{cases}$$\n\n"
+            "| 项 | 误差 |\n|---|---|\n| Check 1 | `0` |\n"
+        )
+        tex_sample = (
+            r"\documentclass{article}" "\n"
+            r"\usepackage{amsmath}" "\n"
+            r"\begin{document}" "\n"
+            r"\section{Rank-1 Recoil}" "\n"
+            r"Left-multiplying by $(I - Q(m\alpha))^{-1}$ yields:" "\n"
+            r"\begin{equation}" "\n"
+            r"\Delta\rho_{2\alpha} = \frac{4 C_{2\alpha}}{\rho_{\mathrm{M2}}(2\alpha)}, \quad "
+            r"\bar{c}_m = \begin{cases} \sum_j a_j, & \mathrm{M2a}, \\ \sum_j b_j, & \mathrm{M2b}. \end{cases}" "\n"
+            r"\end{equation}" "\n"
+            r"\end{document}" "\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            md_in = d / "note.md"
+            md_out = d / "note.docx"
+            md_in.write_text(md_sample, encoding="utf-8")
+            r_md = subprocess.run(["bash", str(pan_docx), str(md_in), str(md_out)], capture_output=True, text=True)
+            self.assertEqual(r_md.returncode, 0, f"pan-docx .md failed:\n{r_md.stdout}\n{r_md.stderr}")
+            rep_md = auditor.audit_docx(md_out)
+            self.assertEqual(rep_md["counts"]["FAIL"], 0, rep_md["findings"])
+            self.assertGreaterEqual(rep_md["stats"]["omml_equations"], 2)
+
+            tex_in = d / "paper.tex"
+            tex_out = d / "paper.docx"
+            tex_in.write_text(tex_sample, encoding="utf-8")
+            r_tex = subprocess.run(["bash", str(pan_docx), str(tex_in), str(tex_out)], capture_output=True, text=True)
+            self.assertEqual(r_tex.returncode, 0, f"pan-docx .tex failed:\n{r_tex.stdout}\n{r_tex.stderr}")
+            rep_tex = auditor.audit_docx(tex_out)
+            self.assertEqual(rep_tex["counts"]["FAIL"], 0, rep_tex["findings"])
+            self.assertGreaterEqual(rep_tex["stats"]["omml_equations"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

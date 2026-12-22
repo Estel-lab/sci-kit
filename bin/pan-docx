@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Single-source dual-output academic document pipeline (.tex / .md -> native OMML .docx + PDF + QA).
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+DEFAULT_REF="$SCRIPT_DIR/templates/academic_reference.docx"
+AUDIT_BIN="$SCRIPT_DIR/bin/audit-docx-omml"
+WORD2PDF_BIN="$SCRIPT_DIR/bin/word2pdf"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  pan-docx <input.tex|input.md> [output.docx] [options]
+
+Single-source dual-output academic workflow:
+  - .tex (papers / SM): Pandoc -> native OMML .docx (--reference-doc); --pdf compiles .tex via latexmk.
+  - .md  (notes / outlines): Pandoc -> native OMML .docx (--reference-doc); --pdf exports PDF via word2pdf (or --xelatex).
+  - Always strips ZIP dir entries and runs audit-docx-omml unless --no-audit is passed.
+
+Options:
+  --ref <template.docx>   Pandoc reference docx (default: sci-kit templates/academic_reference.docx)
+  --bib <file.bib>        BibTeX file (enables --citeproc)
+  --csl <file.csl>        CSL citation style file
+  --pdf                   Also produce PDF (.tex via latexmk; .md via word2pdf unless --xelatex)
+  --xelatex               Use xelatex engine for --pdf (latexmk -xelatex or pandoc --pdf-engine=xelatex)
+  --pdflatex              Use pdflatex engine for .tex --pdf (latexmk -pdf)
+  --qa-pages <dir>        Render real Word PDF + PNG pages via word2pdf --pages for visual QA
+  --dpi <N>               PNG resolution for --qa-pages (default: 130)
+  --no-audit              Skip audit-docx-omml mechanical pre-flight check
+  -h, --help              Show this help message
+EOF
+}
+
+REF_DOC="$DEFAULT_REF"
+BIB_FILE=""
+CSL_FILE=""
+DO_PDF=0
+PDF_ENGINE=""
+QA_PAGES=""
+DPI="130"
+NO_AUDIT=0
+POSITIONAL=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --ref)
+      [[ $# -ge 2 ]] || { echo "pan-docx: --ref requires a path" >&2; exit 2; }
+      REF_DOC="$2"
+      shift 2
+      ;;
+    --bib)
+      [[ $# -ge 2 ]] || { echo "pan-docx: --bib requires a path" >&2; exit 2; }
+      BIB_FILE="$2"
+      shift 2
+      ;;
+    --csl)
+      [[ $# -ge 2 ]] || { echo "pan-docx: --csl requires a path" >&2; exit 2; }
+      CSL_FILE="$2"
+      shift 2
+      ;;
+    --pdf)
+      DO_PDF=1
+      shift
+      ;;
+    --xelatex)
+      PDF_ENGINE="xelatex"
+      shift
+      ;;
+    --pdflatex)
+      PDF_ENGINE="pdflatex"
+      shift
+      ;;
+    --qa-pages)
+      [[ $# -ge 2 ]] || { echo "pan-docx: --qa-pages requires a directory" >&2; exit 2; }
+      QA_PAGES="$2"
+      shift 2
+      ;;
+    --dpi)
+      [[ $# -ge 2 ]] || { echo "pan-docx: --dpi requires a number" >&2; exit 2; }
+      DPI="$2"
+      shift 2
+      ;;
+    --no-audit)
+      NO_AUDIT=1
+      shift
+      ;;
+    -*)
+      echo "pan-docx: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      POSITIONAL+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#POSITIONAL[@]} -lt 1 || ${#POSITIONAL[@]} -gt 2 ]]; then
+  usage >&2
+  exit 2
+fi
+
+if ! command -v pandoc >/dev/null 2>&1; then
+  echo "pan-docx: pandoc not found on PATH" >&2
+  exit 1
+fi
+
+INPUT="${POSITIONAL[0]}"
+[[ -f "$INPUT" ]] || { echo "pan-docx: input not found: $INPUT" >&2; exit 2; }
+IN_ABS=$(readlink -f "$INPUT")
+EXT="${IN_ABS##*.}"
+EXT_LC="${EXT,,}"
+
+if [[ ${#POSITIONAL[@]} -eq 2 ]]; then
+  OUT_DOCX="${POSITIONAL[1]}"
+  mkdir -p "$(dirname "$OUT_DOCX")"
+  OUT_DOCX=$(readlink -m "$OUT_DOCX")
+else
+  OUT_DOCX="${IN_ABS%.*}.docx"
+fi
+
+case "$EXT_LC" in
+  tex|latex)
+    FROM_FMT="latex"
+    IS_TEX=1
+    ;;
+  md|markdown)
+    FROM_FMT="markdown+tex_math_dollars+pipe_tables+strikeout+raw_tex"
+    IS_TEX=0
+    ;;
+  *)
+    echo "pan-docx: unsupported input extension '.$EXT' (expected .tex or .md)" >&2
+    exit 2
+    ;;
+esac
+
+PANDOC_ARGS=(-f "$FROM_FMT" -t docx -o "$OUT_DOCX")
+if [[ -n "$REF_DOC" && -f "$REF_DOC" ]]; then
+  PANDOC_ARGS+=(--reference-doc="$REF_DOC")
+fi
+if [[ -n "$BIB_FILE" ]]; then
+  [[ -f "$BIB_FILE" ]] || { echo "pan-docx: bib file not found: $BIB_FILE" >&2; exit 2; }
+  PANDOC_ARGS+=(--citeproc --bibliography="$BIB_FILE")
+fi
+if [[ -n "$CSL_FILE" ]]; then
+  [[ -f "$CSL_FILE" ]] || { echo "pan-docx: csl file not found: $CSL_FILE" >&2; exit 2; }
+  PANDOC_ARGS+=(--csl="$CSL_FILE")
+fi
+
+pandoc "$IN_ABS" "${PANDOC_ARGS[@]}"
+
+if command -v zip >/dev/null 2>&1; then
+  zip -d "$OUT_DOCX" '*/' >/dev/null 2>&1 || true
+fi
+
+echo "[pan-docx] Built $OUT_DOCX ($(stat -c%s "$OUT_DOCX") bytes)"
+
+if [[ $NO_AUDIT -eq 0 && -x "$AUDIT_BIN" ]]; then
+  "$AUDIT_BIN" "$OUT_DOCX"
+fi
+
+OUT_PDF="${OUT_DOCX%.*}.pdf"
+if [[ $DO_PDF -eq 1 ]]; then
+  if [[ $IS_TEX -eq 1 ]]; then
+    if ! command -v latexmk >/dev/null 2>&1; then
+      echo "pan-docx: latexmk not installed for .tex -> PDF compilation (install texlive-xetex latexmk, or run word2pdf on $OUT_DOCX)" >&2
+      exit 1
+    fi
+    engine_flag="-xelatex"
+    [[ "$PDF_ENGINE" == "pdflatex" ]] && engine_flag="-pdf"
+    in_dir=$(dirname "$IN_ABS")
+    out_dir=$(dirname "$OUT_PDF")
+    (cd "$in_dir" && latexmk "$engine_flag" -interaction=nonstopmode -outdir="$out_dir" "$IN_ABS")
+  else
+    if [[ "$PDF_ENGINE" == "xelatex" ]]; then
+      pandoc "$IN_ABS" -f "$FROM_FMT" --pdf-engine=xelatex -o "$OUT_PDF"
+      echo "[pan-docx] Built $OUT_PDF via xelatex"
+    else
+      "$WORD2PDF_BIN" "$OUT_DOCX" "$OUT_PDF"
+    fi
+  fi
+fi
+
+if [[ -n "$QA_PAGES" ]]; then
+  qa_pdf="${QA_PAGES}/$(basename "${OUT_DOCX%.docx}").pdf"
+  mkdir -p "$QA_PAGES"
+  "$WORD2PDF_BIN" "$OUT_DOCX" "$qa_pdf" --pages "$QA_PAGES" --dpi "$DPI"
+fi
