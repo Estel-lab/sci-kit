@@ -132,13 +132,26 @@ def main() -> int:
 
     # 8. Optional Windows Miniconda check
     if args.check_win:
-        win_py = Path("/mnt/c/Users/Estel/miniconda3/python.exe")
-        if win_py.is_file():
+        candidates: list[Path] = []
+        if os.environ.get("WIN_PYTHON"):
+            candidates.append(Path(os.environ["WIN_PYTHON"]))
+        winpy_bin = shutil.which("winpy")
+        for pat in (
+            "/mnt/c/Users/*/miniconda3/python.exe",
+            "/mnt/c/Users/*/anaconda3/python.exe",
+        ):
+            candidates.extend(sorted(Path("/").glob(pat.lstrip("/"))))
+        win_py = next((p for p in candidates if p.is_file()), None)
+        if win_py is not None:
             cmd = [str(win_py), "-c", "import matplotlib, pptx, cmcrameri, palettable, tol_colors, originpro, win32com.client; print('OK')"]
             res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
             doc.check(res.returncode == 0, "Windows Miniconda scientific + COM stack", res.stdout.strip() or res.stderr.strip()[:120])
+        elif winpy_bin:
+            cmd = [winpy_bin, "-c", "import matplotlib, pptx, cmcrameri, palettable, tol_colors, originpro, win32com.client; print('OK')"]
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            doc.check(res.returncode == 0, "Windows Miniconda scientific + COM stack", res.stdout.strip() or res.stderr.strip()[:120])
         else:
-            doc.check(False, "Windows Miniconda python.exe", "not found", warn_only=True)
+            doc.check(False, "Windows Miniconda python.exe", "not found (set WIN_PYTHON)", warn_only=True)
 
     print(f"\nSummary: PASS={doc.ok}, WARN={doc.warn}, FAIL={doc.fail}")
     return 1 if doc.fail > 0 else 0

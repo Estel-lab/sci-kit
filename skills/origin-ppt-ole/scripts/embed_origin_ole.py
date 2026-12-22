@@ -18,8 +18,8 @@ Battle-tested engineering safeguards baked in:
   9. Optional PowerPoint slide PNG export (`--export-qa-dir`) for 3-way visual QA.
 
 Run on Windows Python (e.g. from WSL):
-  /mnt/c/Users/Estel/miniconda3/python.exe \
-    '\\wsl.localhost\Ubuntu-26.04\home\estel\.agents\skills\paper-figure-origin-ppt\scripts\embed_origin_ole.py' \
+  /mnt/c/Users/<user>/miniconda3/python.exe \
+    '\\wsl.localhost\<Distro>\home\<user>\.agents\skills\origin-ppt-ole\scripts\embed_origin_ole.py' \
     --config ole_jobs.json < /dev/null
 
 Validate a JSON config on Linux/WSL without Windows COM:

@@ -52,7 +52,7 @@ open their deeper reference libraries only when a figure needs them:
 ## WSL ↔ Windows Python Runtime Pointer
 
 - **Pure-stdlib scripts** (`extract_palette.py`, `build_style_gallery.py`, `lint-manuscript`): run directly with WSL `python3`.
-- **Plotting & `.docx` generation** (`matplotlib`, `numpy`, `python-docx`): run with `winpy <script.py>` (or `/mnt/c/Users/Estel/miniconda3/python.exe <script> < /dev/null`) when WSL lacks those packages.
+- **Plotting & `.docx` generation** (`matplotlib`, `numpy`, `python-docx`): run with `winpy <script.py>` (or `/mnt/c/Users/<user>/miniconda3/python.exe <script> < /dev/null`) when WSL lacks those packages.
 
 ---
 

@@ -8,7 +8,7 @@
 
 ### 1. `scientific-figure-editor`（构图、减法、抗 AI Slop 与交接契约）
 
-源文件：`/home/estel/.agents/skills/scientific-figure-editor/SKILL.md`、`references/composition.md`、`references/handoff.md`
+源文件：`~/.agents/skills/scientific-figure-editor/SKILL.md`、`references/composition.md`、`references/handoff.md`
 
 | 模块 | 核心可执行规则 | 已内置到 `paper-figure-style`？ | 落地位置 / 使用方式 |
 | :--- | :--- | :---: | :--- |
@@ -22,7 +22,7 @@
 
 ### 2. `academic-figure-patterns`（三层规则优先级、科学诚信门禁与反模式诊断）
 
-源文件：`/home/estel/.agents/skills/academic-figure-patterns/SKILL.md`、`docs/ANTI_PATTERNS.md`、`docs/CHECKLIST.md`
+源文件：`~/.agents/skills/academic-figure-patterns/SKILL.md`、`docs/ANTI_PATTERNS.md`、`docs/CHECKLIST.md`
 
 | 模块 | 核心可执行规则 | 已内置到 `paper-figure-style`？ | 落地位置 / 使用方式 |
 | :--- | :--- | :---: | :--- |

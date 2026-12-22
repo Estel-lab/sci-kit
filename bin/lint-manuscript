@@ -5,4 +5,10 @@ if [[ $# -lt 1 ]]; then
   echo "Usage: lint-manuscript <draft.md|tex|txt> [extra args for sci-writing-craft lint_manuscript.py]" >&2
   exit 2
 fi
-exec python3 /home/estel/src/sci-writing-craft/scripts/lint_manuscript.py "$@"
+SCI_WRITING_CRAFT_DIR="${SCI_WRITING_CRAFT_DIR:-$HOME/src/sci-writing-craft}"
+LINT_SCRIPT="$SCI_WRITING_CRAFT_DIR/scripts/lint_manuscript.py"
+if [[ ! -f "$LINT_SCRIPT" ]]; then
+  echo "Error: sci-writing-craft not found at $LINT_SCRIPT (set SCI_WRITING_CRAFT_DIR)." >&2
+  exit 1
+fi
+exec python3 "$LINT_SCRIPT" "$@"

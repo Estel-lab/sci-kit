@@ -27,7 +27,7 @@ export for 3-way visual QA (`Python/Reference ↔ Native Origin ↔ PowerPoint O
   ```bash
   winpy ~/.agents/skills/origin-ppt-ole/scripts/embed_origin_ole.py --config ole_embed_jobs.json
   ```
-  *(Equivalent raw Windows command: `/mnt/c/Users/Estel/miniconda3/python.exe '\\wsl.localhost\Ubuntu-26.04\home\estel\.agents\skills\origin-ppt-ole\scripts\embed_origin_ole.py' --config ole_embed_jobs.json < /dev/null`.)*
+  *(Equivalent raw Windows command: `/mnt/c/Users/<user>/miniconda3/python.exe '\\wsl.localhost\<Distro>\home\<user>\.agents\skills\origin-ppt-ole\scripts\embed_origin_ole.py' --config ole_embed_jobs.json < /dev/null`.)*
 
 ## Mandatory Reliability Rules (Baked Into `embed_origin_ole.py`)
 
