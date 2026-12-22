@@ -114,13 +114,37 @@ Defaults > Tier 3 Taste**, adapted from `academic-figure-patterns` and
   or Fabio Crameri's `cmcrameri` (`vik`, `roma`, `batlow`); never use `jet` or
   `rainbow`.
 
-### Curated Open-Source GitHub Tools Worth Pairing
-| Need | Repository | Why It Helps |
+### Installed Scientific Palette Libraries (WSL & Windows Miniconda Ready)
+
+Both `cmcrameri`, `palettable`, and `tol-colors` are preinstalled in WSL and Windows Miniconda (`winpy`):
+
+```python
+# 1. Perceptually uniform, CVD-safe & grayscale-monotonic colormaps (2D heatmaps/phase maps)
+import cmcrameri.cm as cmc
+import matplotlib.colors as mcolors
+# Diverging (anchor zero on asymmetric ranges!)
+im = ax.pcolormesh(X, Y, Z, cmap=cmc.vik, norm=mcolors.TwoSlopeNorm(vmin=-2, vcenter=0, vmax=10))
+# Sequential: cmc.batlow, cmc.lipari, cmc.oslo
+
+# 2. Paul Tol colorblind-safe discrete & continuous sets
+import tol_colors as tc
+colors = tc.tol_cset("bright")        # or "muted", "high-contrast", "vibrant"
+cmap_div = tc.tol_cmap("BuRd")        # or "sunset", "PRGn"
+
+# 3. Palettable unified catalog (ColorBrewer, Scientific, Carto, Tableau)
+from palettable.colorbrewer.qualitative import Set2_8
+from palettable.scientific.diverging import Roma_20
+line_colors = Set2_8.mpl_colors
+cmap_roma = Roma_20.mpl_colormap
+```
+
+### Curated Plotting Style & Pattern Libraries (Local + GitHub References)
+
+| Category | Resource | Exact Usage / Location |
 | :--- | :--- | :--- |
-| **Mechanical Matplotlib QA gates** | `narenp12/figure-gate` | 21 programmatic checks (13 FAIL / 8 WARN): font floor ≥ 6 pt, clipping, CVD/palette check (`check-palette`). |
-| **Journal style sheets** | `garrettj403/SciencePlots` | Ready-made `['science', 'ieee', 'no-latex']` / Nature / APS rcParams baselines. |
-| **Exact column width & typography** | `ml-research/tueplots` & `quadbio/sci-figures` | Exact mm/inch journal column sizing + independent layout/legend review patterns. |
-| **Perceptually uniform colormaps** | `callumrollo/cmcrameri` | Fabio Crameri's colorblind-safe, grayscale-monotonic sequential & diverging colormaps. |
-| **OriginPro + OLE PPT reference skills** | `hzsci/ace-sci-origin`, `deliuou/originplot-skill`, `originlab/Python-Samples` | OriginPro Python automation patterns, reference-figure contracts, and official `originpro` examples. |
-| **Publication plotting textbook & scripts** | `rougier/scientific-visualization-book`, `ChenLiu-1996/figures4papers` | Deep Matplotlib typography/layout craft and real top-venue script templates. |
-| **Multi-panel SVG/grid composer** | `maiani/figworks`, `gnwong/pyplotdesigner` | Physical page-grid vector composition and constraint-based subplot layout. |
+| **B1 · Journal style & exact column width** | **`SciencePlots`** + **`tueplots`** (installed in WSL) + bundled **`lab_house_c.mplstyle`** | Pair `tueplots.figsizes` (exact APS/IEEE/Nature mm width) with `plt.style.use("~/.agents/skills/paper-figure-style/references/lab_house_c.mplstyle")` (or `plt.style.use(["science", "ieee", "no-latex"])` baseline). |
+| **B2 · Rougier Matplotlib corpus & recipes** | Local **`rougier-2021`** 20-chapter Markdown + upstream **`code/`** gallery | Local lookup: `python3 ~/src/sci-writing-craft/scripts/book_lookup.py -b rougier-2021 -q "<topic>"`; upstream full runnable scripts (`layout/`, `ornaments/`, `colors/`, `optimization/`, `showcase/`): `https://github.com/rougier/scientific-visualization-book/tree/master/code`. |
+| **B3 · Claim-to-form patterns & real paper scripts** | Local **`/academic-figure-patterns`** + **`ChenLiu-1996/figures4papers`** | Claim → chart-form lookup: `~/.agents/skills/academic-figure-patterns/docs/CLAIM_TO_PATTERN.md`, `patterns/`, `examples/`; real top-venue Python figure scripts: `https://github.com/ChenLiu-1996/figures4papers`. |
+| **Mechanical Matplotlib QA** | Bundled **`audit_figure_layout.py`** (inspired by `narenp12/figure-gate`) | `python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --run-script plot.py --venue aps` (checks font floor, canvas clipping, text overlap, bar zero-origin). |
+| **OriginPro & live OLE** | `origin-publication-figures` + `origin-ppt-ole` (`originlab/Python-Samples`, `hzsci/ace-sci-origin`) | Hand off approved layout & palette for native `.opju` rebuild and Windows COM `Origin95.Graph` OLE PowerPoint embedding. |
+| **Multi-panel SVG/grid composer** | `maiani/figworks` / `gnwong/pyplotdesigner` | Optional external reference for complex physical-grid SVG+Matplotlib assembly. |
