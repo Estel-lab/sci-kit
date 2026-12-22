@@ -205,9 +205,13 @@ open their deeper reference libraries only when a figure needs them:
 - `scripts/build_style_gallery.py` — Offline zero-CDN 3-mode interactive HTML
   gallery supporting **Round-1 Architecture (`--stage architecture`)** and
   **Round-2 Palette (`--stage palette`)** + 1-click Grayscale Print Preview.
+- `references/lab_house_c.mplstyle` — Ready-to-use Matplotlib stylesheet for
+  Candidate C (4-sided inward ticks, zero gridlines, Arial, editable vector
+  fonts, `origin_arch_a` cycle).
 - `references/advanced-layout-rougier.md` — Millimeter sizing, asymmetric
-  `GridSpec`, flush `aspect=1`, white-halo callouts, `ConnectionPatch` zooms,
-  and crossing-curve overpasses (`rougier/scientific-visualization-book`).
+  `GridSpec`, `ScaledTranslation` panel tags, `TwoSlopeNorm`, Monte Carlo
+  `rasterized=True` / `LineCollection`, `symlog`/`logit`, white-halo callouts,
+  and local `rougier-2021` `book_lookup.py` pointers.
 - `references/default_palettes.json` — Machine-readable JSON for the 2 default
   Round-2 palette candidates (`origin_arch_a` and `lab_classic_quartet`) +
   Candidate C frame chrome spec.

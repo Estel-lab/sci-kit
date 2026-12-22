@@ -1,0 +1,64 @@
+# Candidate C — Lab House Style (IPT / IEEE TED / APL / PRL Print Baseline)
+# Usage: plt.style.use("~/.agents/skills/paper-figure-style/references/lab_house_c.mplstyle")
+# Pairs with default_palettes.json (origin_arch_a default cycle below; swap to lab_classic_quartet as needed)
+
+# Fonts & vector editability
+font.family: sans-serif
+font.sans-serif: Arial, Helvetica, DejaVu Sans
+mathtext.fontset: dejavusans
+pdf.fonttype: 42
+ps.fonttype: 42
+svg.fonttype: none
+
+# Print typography (85-183 mm final physical width; APS >= 7.5 pt floor)
+font.size: 8.0
+axes.labelsize: 8.5
+axes.titlesize: 9.0
+xtick.labelsize: 7.5
+ytick.labelsize: 7.5
+legend.fontsize: 7.5
+
+# Candidate C 4-sided closed inward-tick box, zero gridlines
+figure.facecolor: white
+axes.facecolor: white
+axes.edgecolor: 111111
+axes.linewidth: 0.72
+axes.grid: False
+axes.spines.top: True
+axes.spines.right: True
+axes.spines.bottom: True
+axes.spines.left: True
+
+# Inward mirrored major + minor ticks on all 4 sides
+xtick.top: True
+xtick.bottom: True
+xtick.direction: in
+xtick.major.size: 3.5
+xtick.major.width: 0.72
+xtick.minor.visible: True
+xtick.minor.size: 1.8
+xtick.minor.width: 0.55
+
+ytick.left: True
+ytick.right: True
+ytick.direction: in
+ytick.major.size: 3.5
+ytick.major.width: 0.72
+ytick.minor.visible: True
+ytick.minor.size: 1.8
+ytick.minor.width: 0.55
+
+# Lines, markers & frameless legend
+lines.linewidth: 1.30
+lines.markersize: 4.2
+legend.frameon: False
+legend.handlelength: 1.8
+legend.labelspacing: 0.35
+
+# Default origin_arch_a cycle (Charcoal / Azure Blue / Coral Red / Amethyst Violet)
+axes.prop_cycle: cycler('color', ['606060', '1B83FE', 'FB4E48', '8B46C8', '1CA35A', 'E08A00'])
+
+# Clean high-DPI save defaults
+savefig.dpi: 600
+savefig.facecolor: white
+savefig.bbox: standard

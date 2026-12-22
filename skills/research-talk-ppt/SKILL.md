@@ -59,9 +59,13 @@ for archetype details. Identify two axes:
 Never fabricate a number, citation, error bar, or curve. Collect and verify all
 slide evidence before authoring:
 
-1. **Original quantitative figures only**: Locate the exact 600 DPI PNG, vector
-   PDF/SVG, or `.opju` source figure. Never ask an image generator to redraw
-   quantitative axes, data points, or experimental curves.
+1. **Original quantitative figures only (medium-adapted when needed)**: Locate
+   the exact 600 DPI PNG, vector PDF/SVG, or `.opju` source figure. Never ask an
+   image generator to redraw quantitative axes, data points, or experimental
+   curves. If a dense multi-panel 2-column journal figure is unreadable at
+   projection distance, **adapt the medium deterministically** (export a
+   slide-sized panel crop or re-render from source data with larger labels —
+   Rougier Rule 3) rather than shrinking a tiny figure onto a slide.
 2. **Literature red-box evidence crops** (to prove prior art or novelty): Crop
    authentic excerpts/figures from source PDFs at 300 DPI with crisp red
    highlight boxes using the bundled script:
