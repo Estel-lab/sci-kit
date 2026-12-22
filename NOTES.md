@@ -2,19 +2,22 @@
 _Last updated: 2026-12-22_
 
 ## Status
-`sci-kit` v1.0.0 is published publicly at `https://github.com/Estel-lab/sci-kit` (`main` @ `2f23cce`, MIT License, English + Simplified Chinese READMEs). It bundles 5 owned skills (`sci-kit` router, `physics-paper-craft`, `paper-figure-style`, `origin-ppt-ole`, `research-talk-ppt`) and 2 local CLIs (`bin/oa-prior-art`, `bin/lint-manuscript`), with `scripts/doctor.py --check-win` passing 31/31 checks.
+`sci-kit` (`main`) bundles 5 owned skills (`sci-kit` router, `physics-paper-craft`, `paper-figure-style`, `origin-ppt-ole`, `research-talk-ppt`), 5 local CLIs (`bin/oa-prior-art`, `bin/lint-manuscript`, `bin/pan-docx`, `bin/audit-docx-omml`, `bin/word2pdf`), and 4 cover-free academic templates (`templates/ucas_reference.docx`, `templates/academic_reference.docx`, `templates/ucas_article.tex`, `templates/ucas_note.typ`), with `scripts/doctor.py --check-win` passing 51/51 checks and `tests/test_sci_kit.py` passing 11/11 tests.
 
 ## Decisions
 - 2026-12-22: Dual-harness manifest (`plugin.json` for Antigravity + `.claude-plugin/plugin.json` for Claude Code `/sci-kit:<skill>`) plus `~/.agents/skills/` symlinks via `scripts/link_local.sh`, because Antigravity forbids `:` in `SKILL.md` names while Claude Code auto-namespaces plugin skills.
 - 2026-12-22: Declare all 15 companion/third-party skills in `dependencies.json` instead of vendoring them, so upstream `npx skills` / `git pull` updates stay intact and low-frequency skills stay at zero persistent context load (`disable-model-invocation: true`).
 - 2026-12-22: Split figure styling (`paper-figure-style`) from Windows COM OriginPro OLE (`origin-ppt-ole`) and keep native `.opju` rules in `origin-publication-figures`, avoiding monolithic cross-platform skill bloat.
-- 2026-12-22: Enforce Two-Round HTML Funnel in `paper-figure-style` (Round-1 grayscale architecture with `>=2` heterogeneous chart-form combinations -> Round-2 palette seeded with `default_palettes.json`) and deterministic auditors (`audit_figure_layout.py`, `audit_physics_prose.py`, `audit_pptx_deck.py`, `oa-prior-art --verify-bib`).
+- 2026-12-22: Enforce Two-Round HTML Funnel in `paper-figure-style` (Round-1 grayscale architecture with `>=2` heterogeneous chart-form combinations -> Round-2 palette seeded with `default_palettes.json`) and deterministic auditors (`audit_figure_layout.py`, `audit_physics_prose.py`, `audit_pptx_deck.py`, `audit_docx_omml.py`, `oa-prior-art --verify-bib`).
+- 2026-12-22: Adopt 3-track single-source document pipeline (never `PDF -> DOCX`): `.tex` for journal/SM (`pan-docx --pdf` with WSL `latexmk` / Windows TeX Live fallback), `.typ` (`typst` + `templates/ucas_note.typ`) for fast PDF-only notes, and `.md` + `pan-docx --preset ucas` for editable Word review; inject `STIX Two Math` via post-processing because Pandoc 3.x strips `<m:mathPr>` from `--reference-doc`.
 
 ## Gotchas
 - Keep all tracked files free of hardcoded user paths (`/home/<user>`, `/mnt/c/Users/<user>`) and API tokens; use `SCI_WRITING_CRAFT_DIR`, `WIN_PYTHON`, `ADS_API_KEY`, or `~/.config/oa-prior-art/ads_token` (`chmod 600`).
 - Matplotlib `ax.get_xticklabels()` / `get_yticklabels()` can return visible off-range ghost ticks; always filter ticks against active `xlim`/`ylim` in `audit_figure_layout.py`.
 - OpenAlex rejects `filter=publication_year:>=YYYY`; use `from_publication_date:YYYY-01-01` in `bin/oa-prior-art`.
 - On WSL, `origin-ppt-ole` COM automation must stage `.opju`/`.pptx` from `\\wsl.localhost\...` to local Windows Temp and launch OriginPro before PowerPoint COM to avoid clipboard lock contention.
+- Pandoc 3.x drops `<m:mathPr>` from `--reference-doc` when writing `word/settings.xml`; `bin/pan-docx` re-injects `<m:mathFont m:val="STIX Two Math"/>` in post-processing.
+- When building `.docx` via `latex2mathml + MML2OMML.XSL`, always import `skills/physics-paper-craft/scripts/omml_helper.py` (guards `\\ ` in `cases`, blocks `\underbrace`, rewrites nested `(...(...))^{-1}` -> `\left[...\right]^{-1}`).
 
 ## Next
 - [ ] Run `python3 scripts/doctor.py` (or `--check-win` on WSL+Windows) before committing any skill, manifest, or CLI change.

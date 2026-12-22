@@ -20,6 +20,17 @@ academic skill or CLI without memorizing individual names.
 
 ## Local Deterministic CLIs (`~/src/sci-kit/bin/` → `~/.local/bin/`)
 
+- **Single-source academic document build & Word QA (never `PDF -> DOCX`)**:
+  - `pan-docx <in.tex|in.md> [out.docx] [--preset ucas|compact] [--pdf] [--qa-pages <dir>] [--bib refs.bib]`
+    - Default `--preset ucas`: cover-free UCAS 2022 typography (`templates/ucas_reference.docx`, 宋体+TNR 小四 12 pt / 黑体标题 / 三线表 / 小五页码) + automatic `STIX Two Math` OMML font injection (`--math-font`) + automatic `audit-docx-omml`.
+    - `.tex --pdf` compiles via WSL `latexmk` or automatic Windows TeX Live `latexmk.exe` fallback; `.md --pdf` exports via `word2pdf`.
+  - `audit-docx-omml <doc.docx>` — `<0.1 s` pure-stdlib XML/OMML/table pre-flight gate (empty `<m:d>`, leaked `text`/raw LaTeX, collapsed `<m:groupChr>`, solid shading, ZIP dir entries).
+  - `word2pdf <in.docx> [out.pdf] [--pages <dir>] [--dpi 130]` — real Windows Microsoft Word COM (`FileFormat=17`) PDF export + optional `pdftoppm` PNG rendering for visual QA.
+  - **Three-track authoring dispatch**:
+    - Journal manuscripts / SM (PRL, SST, IEEE) → `.tex` single source (`templates/ucas_article.tex` or venue class) + `pan-docx --pdf`
+    - PDF-only Chinese derivations / lab reports → Typst `.typ` (`templates/ucas_note.typ`, `typst compile` in ~0.03 s)
+    - Advisor-editable Word notes / outlines → `.md` + `pan-docx --preset ucas --qa-pages qa/`
+  - Bespoke `python-docx` OMML helper (when custom callout cards/tracked changes are required): `skills/physics-paper-craft/scripts/omml_helper.py` (default `STIX Two Math`).
 - **4-source prior-art, BibTeX export & `.bib` verification**:
   - `oa-prior-art --source all --search "..." --year-from 2020 --n 6` (OpenAlex + Crossref + arXiv + NASA ADS)
   - `oa-prior-art --doi <doi> --bibtex` (authoritative DOI lookup & ready-to-paste BibTeX)
@@ -35,7 +46,7 @@ academic skill or CLI without memorizing individual names.
 ### Auto-Invoked Companions
 - **`sci-writing-craft`** (`~/src/sci-writing-craft`) — Primary manuscript engineering (IMRaD, APS/LaTeX, 5-book MinerU lookup, submission/rebuttal/review playbooks).
 - **`academic-humanizer`** — Final English voice polish & AI-tell removal.
-- **`docx`** — Word `.docx` formatting, OMML equations, tracked changes.
+- **`docx`** — Word `.docx` formatting, OMML equations, tracked changes (local WSL overrides route to `pan-docx` / `audit-docx-omml` / `word2pdf` + `STIX Two Math`).
 - **`origin-publication-figures`** — Native OriginPro `.opju` reconstruction & 2027 LabTalk rules.
 - **`ppt-master`** (v8.0.0) — Editable PPTX rendering (native DrawingML + OMML).
 - **`pptx`** — Existing `.pptx` text extraction, surgical XML edits, schema QA.

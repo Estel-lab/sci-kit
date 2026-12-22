@@ -149,10 +149,12 @@ device physics paper).
 
 ## Pre-Delivery Audit Scorecard (Mandatory Gate)
 
-1. **Deterministic Mechanical Lint First** (for any `.md`/`.tex`/`.txt` draft; run both `lint-manuscript` and the physics red-line auditor):
+1. **Deterministic Mechanical Lint First** (for any `.md`/`.tex`/`.txt` draft; run both `lint-manuscript` and the physics red-line auditor; for Word `.docx` deliverables, also run `audit-docx-omml` and real-Word `word2pdf --pages` visual QA):
    ```bash
    lint-manuscript <draft.md>
    python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft.md>
+   # For .tex/.md -> Word delivery (single-source, never PDF -> DOCX; auto STIX Two Math):
+   pan-docx <draft.tex|draft.md> --preset ucas --qa-pages <qa_dir>
    ```
 2. **Judgement Scorecard**: Score the draft on 5 dimensions (**1–10 each, total 50**):
 
