@@ -25,8 +25,8 @@ edits/QA to `pptx`) rather than duplicating rendering rules.
 | :--- | :--- | :--- |
 | **Scientific argument & terminology** | `physics-paper-craft` | Causal Results logic, intuition-first concepts, physics-native terms, zero coinages, criterion-based conclusions |
 | **Talk architecture & evidence gate** | **`research-talk-ppt` (this skill)** | Talk pacing, action titles, Ghost-Deck test, PDF red-box evidence crops, low-density exhibit layout, hidden backup slides, traceable speaker notes |
-| **Fast draft / PDF-only math talk** | **Typst + Touying (+ Tylina)** | Millisecond compilation, lowest token cost, publication-grade math (`~/src/sci-kit/templates/touying_talk.typ`); ideal for lab meetings, derivation talks, and rapid storyline drafts before final PPTX rendering |
-| **Visual authoring & native OMML PPTX** | `ppt-master` | Native DrawingML layout, clean SVG-to-PPTX compilation, native editable Office Math (LaTeX/`mhchem`), themes, animations — use when final deliverable must be editable `.pptx` or embed Origin OLE |
+| **Fast draft / PDF talk (Default First)** | **Typst + Touying (+ Tylina)** | **Default route** for any talk/PPT unless editable `.pptx` or Origin OLE is explicitly requested: millisecond compilation, lowest token cost, publication-grade math (`~/src/sci-kit/templates/touying_talk.typ`) |
+| **Visual authoring & native OMML PPTX** | `/ppt-master` (manual / Route B handoff) | Native DrawingML layout, clean SVG-to-PPTX compilation, native editable Office Math (LaTeX/`mhchem`), themes, animations — invoked only on explicit editable `.pptx` / Origin OLE / `/ppt-master` requests |
 | **Low-level inspect / surgical edit** | `pptx` | Text extraction, OOXML patching, schema `validate.py`, post-edit visual QA |
 | **Figure palette & live Origin OLE** | `paper-figure-style` / `origin-publication-figures` / `origin-ppt-ole` | Publication figure restyling, `.opju` rebuild, live double-clickable `Origin95.Graph` OLE embedding |
 | **Chinese template shell** | `/gorden-ppt-skill` (manual only) | Filling 21 built-in Chinese decks or an institution's fixed `.pptx` template without touching layout |
@@ -128,15 +128,21 @@ slide:
 
 ---
 
-## Step 4 — Render (`Typst + Touying` Fast Draft OR `ppt-master` Final PPTX) & Verify
+## Step 4 — Render (`Typst + Touying` Default First OR `ppt-master` Final PPTX) & Verify
 
-Choose the rendering backend based on whether you are iterating rapidly /
-presenting a PDF deck, or delivering a final editable `.pptx`:
+**Default-Route Rule (Route A First)**: Whenever the user asks to make a talk /
+presentation / PPT without explicitly requiring an editable `.pptx`, PowerPoint
+animations, or live `Origin95.Graph` OLE, **always default to Route A
+(`Typst + Touying`) first** to produce a fast, crisp PDF draft at ~70% lower
+token cost. Only escalate to **Route B (`/ppt-master`)** when the user
+explicitly requests an editable `.pptx`, Origin OLE embedding, or confirms a
+frozen Route A draft for final `.pptx` rendering.
 
-### Route A — Fast Draft & PDF-Only Talk (`Typst + Touying` + optional Tylina polish)
+### Route A — Default First: Fast Draft & PDF Talk (`Typst + Touying` + optional Tylina polish)
 
-Use by default for **lab/group meetings, derivation-heavy seminars, and rapid
-early drafts** (saves ~70% tokens vs SVG-to-PPTX and compiles in ~0.2 s):
+Default route for **general research talks, lab/group meetings, derivation-heavy
+seminars, and rapid storyline drafts** (saves ~70% tokens vs SVG-to-PPTX and
+compiles in ~0.2 s):
 
 1. Start from `~/src/sci-kit/templates/touying_talk.typ` (`@preview/touying:0.6.1`,
    16:9 `#FFFFFF` canvas, Action Title bar, `exhibit-layout`, `takeaway-box`,
@@ -155,11 +161,15 @@ early drafts** (saves ~70% tokens vs SVG-to-PPTX and compiles in ~0.2 s):
    rely on `typ2pptx` for complex display equations (they fall back to non-editable
    vector glyph outlines).
 
-### Route B — Editable `.pptx` Final (`ppt-master` v8)
+### Route B — Editable `.pptx` Final (`/ppt-master` v8, explicit handoff only)
 
-Hand `talk_blueprint.md` (following the standardized handoff template in
-[`references/scene-presets.md`](references/scene-presets.md)) + verified
-`assets/` to `ppt-master`:
+Because `ppt-master` has `disable-model-invocation: true` so it never hijacks
+routine talk requests, enter Route B **only** when the user explicitly requests
+editable `.pptx` / live Origin OLE / `/ppt-master`. Load
+`~/.agents/skills/ppt-master/SKILL.md` (following its Mandatory Load Order and
+`attribution_guard.py`) and hand `talk_blueprint.md` (following the standardized
+handoff template in [`references/scene-presets.md`](references/scene-presets.md))
++ verified `assets/` to `ppt-master`:
 
 - **Default route**: `ppt-master` **Guided Mode** (preserving the web style/constraint
   confirmation UI — do not skip confirmation even when the user names a rough

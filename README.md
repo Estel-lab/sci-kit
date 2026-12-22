@@ -138,8 +138,8 @@ python3 scripts/doctor.py --check-win
 `sci-kit` coordinates with external skills declared in [`dependencies.json`](dependencies.json) without duplicating their repositories:
 
 - **Companion Repo**: [`Estel-lab/sci-writing-craft`](https://github.com/Estel-lab/sci-writing-craft) — IMRaD blueprints, APS/LaTeX linting, local textbook lookup, submission/rebuttal/review playbooks.
-- **Auto-Invoked Companions**: `ppt-master` (`hugohe3/ppt-master`), `pptx`, `origin-publication-figures`, `academic-humanizer`, `paper-fetch`, `docx`, `llm-wiki`.
-- **On-Demand Manual Companions** *(zero persistent context cost)*: `/prl-paper-style`, `/journal-abbrev`, `/semanticscholar-skill`, `/figgenie-paper-diagram`, `/scientific-figure-editor`, `/academic-figure-patterns`, `/gorden-ppt-skill`.
+- **Auto-Invoked Companions**: `pptx`, `origin-publication-figures`, `academic-humanizer`, `paper-fetch`, `docx`, `llm-wiki`.
+- **On-Demand Manual Companions** *(zero persistent context cost)*: `/ppt-master` (`hugohe3/ppt-master`, Route B editable `.pptx`), `/seaslides-typst-slides-skill`, `/tylina`, `/typst-science`, `/prl-paper-style`, `/journal-abbrev`, `/semanticscholar-skill`, `/figgenie-paper-diagram`, `/scientific-figure-editor`, `/academic-figure-patterns`, `/gorden-ppt-skill`.
 
 ---
 

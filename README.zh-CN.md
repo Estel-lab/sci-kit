@@ -138,8 +138,8 @@ python3 scripts/doctor.py --check-win
 `sci-kit` 通过 [`dependencies.json`](dependencies.json) 与以下外部技能协同工作（不拷贝第三方源码）：
 
 - **伴生仓库**：[`Estel-lab/sci-writing-craft`](https://github.com/Estel-lab/sci-writing-craft) — IMRaD 写作蓝图、APS/LaTeX 静态检查、本地教材速查、投稿/审稿/返修手册。
-- **自动协同技能**：`ppt-master`（`hugohe3/ppt-master`）、`pptx`、`origin-publication-figures`、`academic-humanizer`、`paper-fetch`、`docx`、`llm-wiki`。
-- **手动按需技能**（*零常驻上下文负载，输入 `/技能名` 触发*）：`/prl-paper-style`、`/journal-abbrev`、`/semanticscholar-skill`、`/figgenie-paper-diagram`、`/scientific-figure-editor`、`/academic-figure-patterns`、`/gorden-ppt-skill`。
+- **自动协同技能**：`pptx`、`origin-publication-figures`、`academic-humanizer`、`paper-fetch`、`docx`、`llm-wiki`。
+- **手动按需技能**（*零常驻上下文负载，输入 `/技能名` 触发*）：`/ppt-master`（`hugohe3/ppt-master`，Route B 可编辑 `.pptx`）、`/seaslides-typst-slides-skill`、`/tylina`、`/typst-science`、`/prl-paper-style`、`/journal-abbrev`、`/semanticscholar-skill`、`/figgenie-paper-diagram`、`/scientific-figure-editor`、`/academic-figure-patterns`、`/gorden-ppt-skill`。
 
 ---
 

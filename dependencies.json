@@ -13,8 +13,8 @@
   "external_skills": [
     {
       "name": "ppt-master",
-      "invocation": "auto",
-      "role": "Primary editable PPTX renderer (v8.0.0, native DrawingML + native OMML equations)",
+      "invocation": "manual (/ppt-master; Route B handoff)",
+      "role": "Primary editable PPTX renderer (v8.0.0, native DrawingML + native OMML equations); manual-only so routine talks default to Route A (Typst + Touying)",
       "local_path": "~/.agents/skills/ppt-master",
       "install_hint": "npx -y skills add hugohe3/ppt-master --skill ppt-master -g -y"
     },
