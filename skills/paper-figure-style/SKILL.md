@@ -225,8 +225,10 @@ open their deeper reference libraries only when a figure needs them:
 - `scripts/extract_palette.py` — Pure-stdlib PNG exact hex extractor + HSL
   complement generator + `--audit` CVD/grayscale/WCAG check.
 - `scripts/build_style_gallery.py` — Offline zero-CDN 3-mode interactive HTML
-  gallery supporting **Round-1 Architecture (`--stage architecture`)** and
-  **Round-2 Palette (`--stage palette`)** + 1-click Grayscale Print Preview.
+  gallery supporting **Round-1 Architecture (`--stage architecture`)**,
+  **Round-2 Palette (`--stage palette`)**, zero-JSON `--from-dir <candidates/>`
+  auto-discovery (auto-attaching `default_palettes.json` swatches), and 1-click
+  Grayscale Print Preview.
 - `references/lab_house_c.mplstyle` — Ready-to-use Matplotlib stylesheet for
   Candidate C (4-sided inward ticks, zero gridlines, Arial, editable vector
   fonts, `origin_arch_a` cycle).

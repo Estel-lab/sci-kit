@@ -149,9 +149,10 @@ device physics paper).
 
 ## Pre-Delivery Audit Scorecard (Mandatory Gate)
 
-1. **Deterministic Mechanical Lint First** (for any `.md`/`.tex`/`.txt` draft; runs `lint-manuscript` backed by `sci-writing-craft` `prose_audit`+placeholder gate+`vale`+`chktex`):
+1. **Deterministic Mechanical Lint First** (for any `.md`/`.tex`/`.txt` draft; run both `lint-manuscript` and the physics red-line auditor):
    ```bash
    lint-manuscript <draft.md>
+   python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft.md>
    ```
 2. **Judgement Scorecard**: Score the draft on 5 dimensions (**1–10 each, total 50**):
 

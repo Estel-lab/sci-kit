@@ -16,7 +16,8 @@ Dual-harness plugin repository compatible with **Antigravity** (`plugin.json`) a
 ## Referenced External Skills
 Listed in [`dependencies.json`](dependencies.json) without copying upstream code so `npx skills` / `git pull` updates stay clean.
 
-## Local Setup
+## Local Setup & Health Check
 ```bash
 bash scripts/link_local.sh
+python3 scripts/doctor.py --check-win
 ```

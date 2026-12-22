@@ -20,12 +20,15 @@ academic skill or CLI without memorizing individual names.
 
 ## Local Deterministic CLIs (`~/src/sci-kit/bin/` → `~/.local/bin/`)
 
-- **4-source prior-art & `.bib` verification**:
+- **4-source prior-art, BibTeX export & `.bib` verification**:
   - `oa-prior-art --source all --search "..." --year-from 2020 --n 6` (OpenAlex + Crossref + arXiv + NASA ADS)
-  - `oa-prior-art --doi <doi>` (cross-source authoritative verification)
+  - `oa-prior-art --doi <doi> --bibtex` (authoritative DOI lookup & ready-to-paste BibTeX)
   - `oa-prior-art --verify-bib refs.bib --bib-report bib_audit.md` (anti-hallucination BibTeX audit)
-- **Unified manuscript lint**:
+- **Unified manuscript & physics-craft lint**:
   - `lint-manuscript <draft.md|tex>` (`prose_audit` + placeholder gate + Vale + ChkTeX)
+  - `python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft.md>`
+- **Full-stack bundle health check**:
+  - `python3 ~/src/sci-kit/scripts/doctor.py --check-win`
 
 ## Referenced Companion & Third-Party Skills (Not Copied; Upstream-Updatable)
 

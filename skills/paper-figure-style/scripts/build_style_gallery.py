@@ -614,21 +614,99 @@ def build_gallery(config: Dict[str, Any], out_path: Path, cli_stage: str | None 
     return out_path.resolve()
 
 
+def build_config_from_dir(
+    root_dir: Path,
+    out_path: Path,
+    *,
+    stage: str = "auto",
+    title: str | None = None,
+    subtitle: str | None = None,
+) -> Dict[str, Any]:
+    """Auto-discover scheme subfolders & figure images so users need zero boilerplate JSON."""
+    img_exts = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
+    root_abs = root_dir.resolve()
+    out_dir = out_path.resolve().parent
+    scheme_dirs = sorted(p for p in root_abs.iterdir() if p.is_dir() and not p.name.startswith("."))
+    if not scheme_dirs:
+        raise ValueError(f"No candidate scheme subdirectories found under {root_abs}")
+
+    # Load built-in default_palettes.json to auto-attach swatches/metadata when folder names match
+    presets_map: Dict[str, Dict[str, Any]] = {}
+    presets_file = Path(__file__).resolve().parent.parent / "references" / "default_palettes.json"
+    if presets_file.is_file():
+        try:
+            pdata = json.loads(presets_file.read_text(encoding="utf-8"))
+            for pr in pdata.get("presets", []):
+                presets_map[pr["id"].lower()] = pr
+        except Exception:
+            pass
+
+    fig_ids: list[str] = []
+    seen_figs: set[str] = set()
+    schemes: list[Dict[str, Any]] = []
+
+    for sd in scheme_dirs:
+        imgs: Dict[str, str] = {}
+        for f in sorted(sd.iterdir()):
+            if f.is_file() and f.suffix.lower() in img_exts:
+                fid = f.stem
+                if fid not in seen_figs:
+                    seen_figs.add(fid)
+                    fig_ids.append(fid)
+                imgs[fid] = Path(os.path.relpath(f.resolve(), out_dir)).as_posix()
+        if not imgs:
+            continue
+        preset = presets_map.get(sd.name.lower())
+        sc_obj: Dict[str, Any] = {
+            "id": sd.name,
+            "name": preset["name"] if preset else sd.name,
+            "badge": preset.get("badge", "") if preset else "",
+            "description": preset.get("description", "") if preset else "",
+            "images": imgs,
+        }
+        if preset and stage != "architecture":
+            sc_obj["swatches"] = preset.get("swatches", [])
+        schemes.append(sc_obj)
+
+    if not fig_ids or not schemes:
+        raise ValueError(f"No figure images found inside subdirectories of {root_abs}")
+
+    eff_stage = stage if stage in ("architecture", "palette") else (
+        "palette" if any(s.get("swatches") for s in schemes) else "architecture"
+    )
+    return {
+        "title": title or f"Figure Comparison — {root_abs.name}",
+        "subtitle": subtitle or f"Auto-discovered {len(schemes)} scheme(s) x {len(fig_ids)} figure(s)",
+        "stage": eff_stage,
+        "figures": [{"id": fid, "label": fid} for fid in fig_ids],
+        "schemes": schemes,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Build a zero-CDN offline interactive HTML comparison gallery for scientific figures."
     )
-    parser.add_argument("--config", type=Path, required=True, help="Path to gallery JSON config.")
+    src_grp = parser.add_mutually_exclusive_group(required=True)
+    src_grp.add_argument("--config", type=Path, help="Path to gallery JSON config.")
+    src_grp.add_argument("--from-dir", type=Path, help="Auto-discover <scheme>/<Fig>.png subdirectories without writing JSON.")
     parser.add_argument("--out", type=Path, required=True, help="Output HTML file path.")
     parser.add_argument(
         "--stage",
         choices=["auto", "architecture", "palette"],
         default="auto",
-        help="Comparison stage badge (default: auto-detect from JSON).",
+        help="Comparison stage badge (default: auto-detect from JSON or directory).",
     )
+    parser.add_argument("--title", default=None, help="Optional gallery title override (with --from-dir).")
+    parser.add_argument("--subtitle", default=None, help="Optional gallery subtitle override (with --from-dir).")
     args = parser.parse_args()
 
-    config = json.loads(args.config.read_text(encoding="utf-8"))
+    if args.from_dir:
+        config = build_config_from_dir(
+            args.from_dir, args.out, stage=args.stage, title=args.title, subtitle=args.subtitle
+        )
+    else:
+        config = json.loads(args.config.read_text(encoding="utf-8"))
     out_abs = build_gallery(config, args.out, cli_stage=args.stage)
     distro = detect_wsl_distro()
     abs_posix = out_abs.as_posix()

@@ -1,6 +1,6 @@
 # 科研绘图高价值规则与 GitHub 开源生态速查手册
 
-> 本文档系统梳理本地 `scientific-figure-editor`、`academic-figure-patterns` 以及 GitHub 上最值得复用的科研绘图 / OriginPro / PowerPoint OLE 开源工具与 Agent Skills，明确标出 **哪些规则已内置进 `paper-figure-origin-ppt`**、**哪些保留分工协同调用**、以及 **哪些开源库值得按需安装**。
+> 本文档系统梳理本地 `scientific-figure-editor`、`academic-figure-patterns` 以及 GitHub 上最值得复用的科研绘图 / OriginPro / PowerPoint OLE 开源工具与 Agent Skills，明确标出 **哪些规则已内置进 `paper-figure-style` / `origin-ppt-ole`**、**哪些保留手动按需深查**、以及 **哪些开源库值得按需安装**。
 
 ---
 
@@ -10,7 +10,7 @@
 
 源文件：`/home/estel/.agents/skills/scientific-figure-editor/SKILL.md`、`references/composition.md`、`references/handoff.md`
 
-| 模块 | 核心可执行规则 | 已内置到 `paper-figure-origin-ppt`？ | 落地位置 / 使用方式 |
+| 模块 | 核心可执行规则 | 已内置到 `paper-figure-style`？ | 落地位置 / 使用方式 |
 | :--- | :--- | :---: | :--- |
 | **反 AI Slop 硬审计** | 逐一追问每个元素编码了什么；严禁无证据作用的卡片框、渐变、徽章、阴影、立体效果、装饰图标；**示意 / 解析 / 数值**三类图元必须用不同视觉语法区分；遮住颜色仍能认出对照吗？隐藏标题还能看出主比较吗？ | **已内置** | `SKILL.md` Stage 2b、`references/style-presets-and-semantics.md` §2、`build_style_gallery.py` 一键**灰度打印预览开关** |
 | **真实论文参考图提取法** | 从获准打开的**真实期刊原图/PDF**提取空间配准与视觉基因（绝不看摘要或搜索缩略图拍脑袋）；明确记录"采纳什么关系、舍弃什么细节" | **已内置** | `SKILL.md` Stage 1a（只读子代理提取 Visual Style Sheet） |
@@ -24,7 +24,7 @@
 
 源文件：`/home/estel/.agents/skills/academic-figure-patterns/SKILL.md`、`docs/ANTI_PATTERNS.md`、`docs/CHECKLIST.md`
 
-| 模块 | 核心可执行规则 | 已内置到 `paper-figure-origin-ppt`？ | 落地位置 / 使用方式 |
+| 模块 | 核心可执行规则 | 已内置到 `paper-figure-style`？ | 落地位置 / 使用方式 |
 | :--- | :--- | :---: | :--- |
 | **三层规则优先级（防审美绑架科学）** | **Tier 1 科学诚信（绝对不可违背）** > **Tier 2 设计默认** > **Tier 3 个人/期刊偏好**；永远不把个人品味包装成硬标准 | **已内置** | `SKILL.md` Stage 2b、`references/style-presets-and-semantics.md` §2 |
 | **Tier 1 诚信红线** | ① 柱状图必须从 0 起步（窄区间改用点图+误差棒或差值图）；② 所有误差棒/阴影带标清定义（SD/SEM/95% CI）和样本量 $N$；③ 图中所有数值标注必须由数据脚本算出，禁止手填；④ 绝不隐藏失败/负结果/退化对照 | **已内置** | `SKILL.md` Stage 2b、`references/style-presets-and-semantics.md` §2 |
@@ -84,7 +84,8 @@
 > 1. **`scientific-figure-editor`** —— 构图、面板增删减法、读图动线；
 > 2. **`academic-figure-patterns`** —— 从零选图型、逐样本可视化设计、反模式深查；
 > 3. **`origin-publication-figures`** —— OriginPro 原生图层/工作表/字体/误差与成图工艺；
-> 4. **`paper-figure-origin-ppt`**（本 Skill）—— 风格取色与色盲/灰度审计 → 离线 HTML 交互选型 → 全篇配色语义一致性 → 文稿/图注零残留同步 → OriginPro 2027 `.opju` → PowerPoint 批量实时双击可编辑 OLE 嵌入与三方验收。
+> 4. **`paper-figure-style`**（本 Skill）—— Round-1 架构 HTML → Round-2 配色 HTML（`extract_palette.py --audit`）→ 机械版面门禁（`audit_figure_layout.py`）→ 600 DPI 终稿与文稿色词同步；
+> 5. **`origin-ppt-ole`** —— PowerPoint 批量实时双击可编辑 `Origin95.Graph` OLE 嵌入与三方验收。
 
 ---
 

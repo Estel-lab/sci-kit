@@ -151,14 +151,19 @@ Hand `talk_blueprint.md` (following the standardized handoff template in
     `show="0"` via `pptx` post-pass if hidden backup slides are requested).
   - Populate every slide's Speaker Notes from the blueprint's provenance block.
 - **Post-render completion check**:
-  1. Ghost-Deck title sequence intact and free of topic-only titles.
-  2. PDF/PNG geometric visual QA passed (zero text overlap, clipping, or margin
+  1. Run the deterministic deck auditor (and optionally hide backup slides `show="0"`):
+     ```bash
+     python3 ~/.agents/skills/research-talk-ppt/scripts/audit_pptx_deck.py deck.pptx
+     python3 ~/.agents/skills/research-talk-ppt/scripts/audit_pptx_deck.py deck.pptx --hide-backups-from 16 -o deck_final.pptx
+     ```
+  2. Ghost-Deck title sequence intact and free of topic-only titles.
+  3. PDF/PNG geometric visual QA passed (zero text overlap, clipping, or margin
      violations).
-  3. Every quantitative figure matches its verified source asset with zero
+  4. Every quantitative figure matches its verified source asset with zero
      AI-redrawn curves.
-  4. All formulas/subscripts render cleanly as native editable PowerPoint
-     math/text.
-  5. Speaker notes trace every on-slide number and citation; backup slides sit
+  5. All formulas/subscripts render cleanly as native editable PowerPoint
+     math/text (0 `ASCII-MATH-LEAK` warnings).
+  6. Speaker notes trace every on-slide number and citation; backup slides sit
      after the closing takeaway slide.
-  6. If `ole_slots.json` is present, note the exact handoff command for
+  7. If `ole_slots.json` is present, note the exact handoff command for
      `origin-ppt-ole`.

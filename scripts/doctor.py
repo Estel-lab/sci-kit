@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Full-stack health check for ~/src/sci-kit (manifests, symlinks, deps, CLIs, books, tokens).
+
+Usage:
+  python3 ~/src/sci-kit/scripts/doctor.py
+  python3 ~/src/sci-kit/scripts/doctor.py --check-win
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+HOME = Path.home()
+
+
+class Doctor:
+    def __init__(self) -> None:
+        self.ok = 0
+        self.warn = 0
+        self.fail = 0
+
+    def check(self, cond: bool, label: str, detail: str = "", warn_only: bool = False) -> None:
+        if cond:
+            self.ok += 1
+            print(f"[PASS] {label}" + (f" — {detail}" if detail else ""))
+        elif warn_only:
+            self.warn += 1
+            print(f"[WARN] {label}" + (f" — {detail}" if detail else ""))
+        else:
+            self.fail += 1
+            print(f"[FAIL] {label}" + (f" — {detail}" if detail else ""))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Health check for sci-kit plugin, skills, CLIs, books, and Python deps.")
+    ap.add_argument("--check-win", action="store_true", help="Also verify Windows Miniconda Python packages via winpy/python.exe.")
+    args = ap.parse_args()
+
+    doc = Doctor()
+
+    # 1. Manifests
+    for rel in ("plugin.json", ".claude-plugin/plugin.json", "dependencies.json"):
+        p = REPO_ROOT / rel
+        try:
+            json.loads(p.read_text(encoding="utf-8"))
+            doc.check(True, f"Manifest {rel}")
+        except Exception as exc:
+            doc.check(False, f"Manifest {rel}", str(exc))
+
+    # 2. Plugin mount & owned skill symlinks + no duplicate dirs in ~/.gemini/config/skills
+    plug = HOME / ".gemini/config/plugins/sci-kit"
+    doc.check(plug.is_symlink() and plug.resolve() == REPO_ROOT.resolve(), "Antigravity plugin mount", str(plug))
+
+    owned_skills = ("sci-kit", "physics-paper-craft", "paper-figure-style", "origin-ppt-ole", "research-talk-ppt")
+    for s in owned_skills:
+        sym = HOME / ".agents/skills" / s
+        dup = HOME / ".gemini/config/skills" / s
+        doc.check(sym.is_symlink() and sym.resolve() == (REPO_ROOT / "skills" / s).resolve(), f"Shared skill link ~/.agents/skills/{s}")
+        doc.check(not dup.exists() and not dup.is_symlink(), f"No duplicate ~/.gemini/config/skills/{s}", "already mounted via plugin", warn_only=True)
+
+    # 3. Referenced external & companion skills
+    deps = json.loads((REPO_ROOT / "dependencies.json").read_text(encoding="utf-8"))
+    missing_refs: list[str] = []
+    total_refs = 0
+    for grp in ("companion_repos", "external_skills"):
+        for item in deps.get(grp, []):
+            total_refs += 1
+            lp = Path(item["local_path"]).expanduser()
+            if not (lp / "SKILL.md").is_file():
+                missing_refs.append(f"{item['name']} ({lp})")
+    doc.check(not missing_refs, f"Referenced skills ({total_refs - len(missing_refs)}/{total_refs})", ", ".join(missing_refs) if missing_refs else "all present")
+
+    # 4. Local CLIs & script --help smoke tests
+    for cli in ("oa-prior-art", "lint-manuscript"):
+        lp = HOME / ".local/bin" / cli
+        doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
+
+    smoke_cmds = [
+        ("oa-prior-art --help", [str(HOME / ".local/bin/oa-prior-art"), "--help"]),
+        ("extract_palette.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/extract_palette.py"), "--help"]),
+        ("build_style_gallery.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/build_style_gallery.py"), "--help"]),
+        ("audit_figure_layout.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/audit_figure_layout.py"), "--help"]),
+        ("embed_origin_ole.py --help", ["python3", str(REPO_ROOT / "skills/origin-ppt-ole/scripts/embed_origin_ole.py"), "--help"]),
+        ("crop_pdf_evidence.py --help", ["python3", str(REPO_ROOT / "skills/research-talk-ppt/scripts/crop_pdf_evidence.py"), "--help"]),
+        ("audit_pptx_deck.py --help", ["python3", str(REPO_ROOT / "skills/research-talk-ppt/scripts/audit_pptx_deck.py"), "--help"]),
+        ("audit_physics_prose.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/audit_physics_prose.py"), "--help"]),
+    ]
+    for label, cmd in smoke_cmds:
+        try:
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            doc.check(True, f"CLI smoke: {label}")
+        except Exception as exc:
+            doc.check(False, f"CLI smoke: {label}", str(exc))
+
+    # 5. WSL Python packages & Vale
+    wsl_mods = ["matplotlib", "pymupdf", "pptx", "lxml", "PIL", "yaml", "cmcrameri", "palettable", "tol_colors", "scienceplots", "tueplots", "pathops", "uharfbuzz", "xlsxwriter"]
+    missing_mods = []
+    for m in wsl_mods:
+        try:
+            __import__(m)
+        except Exception:
+            missing_mods.append(m)
+    doc.check(not missing_mods, f"WSL Python packages ({len(wsl_mods) - len(missing_mods)}/{len(wsl_mods)})", ", ".join(missing_mods) if missing_mods else "all installed")
+    doc.check(shutil.which("vale") is not None, "Vale linter binary", shutil.which("vale") or "not on PATH", warn_only=True)
+
+    # 6. NASA ADS token & permissions
+    ads_file = HOME / ".config/oa-prior-art/ads_token"
+    has_env = bool(os.environ.get("ADS_API_KEY") or os.environ.get("NASA_ADS_TOKEN"))
+    if ads_file.is_file():
+        mode = stat.S_IMODE(ads_file.stat().st_mode)
+        doc.check(bool(ads_file.read_text(encoding="utf-8").strip()), "NASA ADS token file", f"mode={oct(mode)}")
+        doc.check((mode & 0o077) == 0, "NASA ADS token permissions (0600)", f"actual={oct(mode)}", warn_only=True)
+    else:
+        doc.check(has_env, "NASA ADS token", "env set" if has_env else "not configured (optional)", warn_only=True)
+
+    # 7. Local 6-book corpus via book_lookup.py
+    lookup_py = HOME / "src/sci-writing-craft/scripts/book_lookup.py"
+    if lookup_py.is_file():
+        res = subprocess.run(["python3", str(lookup_py), "--list"], capture_output=True, text=True)
+        books = [ln for ln in res.stdout.splitlines() if ln.strip().startswith("- ")]
+        doc.check(res.returncode == 0 and len(books) >= 6, f"Local textbook corpus ({len(books)} books)", "booth/gastel/glasman/higham/rougier/schimel")
+    else:
+        doc.check(False, "sci-writing-craft book_lookup.py", str(lookup_py), warn_only=True)
+
+    # 8. Optional Windows Miniconda check
+    if args.check_win:
+        win_py = Path("/mnt/c/Users/Estel/miniconda3/python.exe")
+        if win_py.is_file():
+            cmd = [str(win_py), "-c", "import matplotlib, pptx, cmcrameri, palettable, tol_colors, originpro, win32com.client; print('OK')"]
+            res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            doc.check(res.returncode == 0, "Windows Miniconda scientific + COM stack", res.stdout.strip() or res.stderr.strip()[:120])
+        else:
+            doc.check(False, "Windows Miniconda python.exe", "not found", warn_only=True)
+
+    print(f"\nSummary: PASS={doc.ok}, WARN={doc.warn}, FAIL={doc.fail}")
+    return 1 if doc.fail > 0 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

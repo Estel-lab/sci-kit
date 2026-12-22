@@ -488,6 +488,44 @@ def merge_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merged
 
 
+def format_bibtex(rec: dict[str, Any]) -> str:
+    """Format a verified metadata record as a clean BibTeX entry."""
+    first_surname = _record_first_surname(rec["authors"]) or "unknown"
+    yr = str(rec["year"] or "nd")
+    stop = {"a", "an", "the", "of", "in", "on", "for", "with", "and", "to", "from", "by", "at", "is", "are"}
+    words = [w for w in re.findall(r"[a-z0-9]+", _ascii_fold(rec["title"]).lower()) if w not in stop and len(w) > 2]
+    kw = words[0] if words else "paper"
+    citekey = f"{first_surname}{yr}{kw}"
+
+    is_arxiv_only = bool(rec["arxiv_id"]) and not rec["doi"] and rec["venue"].lower().startswith("arxiv")
+    etype = "misc" if is_arxiv_only else "article"
+
+    lines = [f"@{etype}{{{citekey},"]
+    if rec["authors"]:
+        lines.append(f"  author  = {{{' and '.join(rec['authors'])}}},")
+    if rec["title"]:
+        lines.append(f"  title   = {{{{{rec['title']}}}}},")
+    if not is_arxiv_only and rec["venue"]:
+        lines.append(f"  journal = {{{rec['venue']}}},")
+    if rec["year"]:
+        lines.append(f"  year    = {{{rec['year']}}},")
+    if rec["volume"]:
+        lines.append(f"  volume  = {{{rec['volume']}}},")
+    if rec["issue"]:
+        lines.append(f"  number  = {{{rec['issue']}}},")
+    if rec["pages"]:
+        lines.append(f"  pages   = {{{rec['pages']}}},")
+    if rec["doi"]:
+        lines.append(f"  doi     = {{{rec['doi']}}},")
+    if rec["arxiv_id"]:
+        lines.append(f"  eprint  = {{{rec['arxiv_id']}}},")
+        lines.append("  archivePrefix = {arXiv},")
+    if lines[-1].endswith(","):
+        lines[-1] = lines[-1][:-1]
+    lines.append("}")
+    return "\n".join(lines)
+
+
 def format_record(rec: dict[str, Any], max_abst: int) -> str:
     src_tag = ",".join(rec["sources"])
     year = rec["year"] if rec["year"] is not None else "n.d."
@@ -817,6 +855,7 @@ def main() -> int:
     ap.add_argument("--max-abst", type=int, default=450, help="Max abstract characters per item (default 450).")
     ap.add_argument("--ads-token", default=None, help="NASA ADS API token (else ADS_API_KEY / NASA_ADS_TOKEN / config file).")
     ap.add_argument("--timeout", type=int, default=20, help="HTTP timeout in seconds (default 20).")
+    ap.add_argument("--bibtex", action="store_true", help="Emit clean BibTeX entries instead of summary lines.")
     ap.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output.")
     args = ap.parse_args()
 
@@ -862,6 +901,8 @@ def main() -> int:
         out_max = max(args.max_abst, 2000)
         if args.as_json:
             print(json.dumps({"results": all_records}, ensure_ascii=False, indent=2))
+        elif args.bibtex:
+            print("\n\n".join(format_bibtex(r) for r in all_records))
         else:
             for r in all_records:
                 print(format_record(r, out_max))
@@ -902,6 +943,10 @@ def main() -> int:
         out_max = max(args.max_abst, 2000)
         if args.as_json:
             print(json.dumps({"notes": notes, "results": merged}, ensure_ascii=False, indent=2))
+        elif args.bibtex:
+            for note in notes:
+                print(note, file=sys.stderr)
+            print("\n\n".join(format_bibtex(r) for r in merged))
         else:
             for note in notes:
                 print(note, file=sys.stderr)
@@ -987,6 +1032,12 @@ def main() -> int:
 
     if args.as_json:
         print(json.dumps({"totals": totals, "notes": notes, "results": merged}, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.bibtex:
+        for note in notes:
+            print(note, file=sys.stderr)
+        print("\n\n".join(format_bibtex(r) for r in merged))
         return 0
 
     summary_parts = [f"{k}={v}" for k, v in totals.items() if v is not None]
