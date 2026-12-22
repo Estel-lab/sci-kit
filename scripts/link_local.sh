@@ -24,9 +24,10 @@ done
 
 # 4. Local CLI symlinks
 mkdir -p "$HOME/.local/bin"
-chmod +x "$REPO_ROOT/bin/oa-prior-art" "$REPO_ROOT/bin/lint-manuscript"
-ln -sfn "$REPO_ROOT/bin/oa-prior-art" "$HOME/.local/bin/oa-prior-art"
-ln -sfn "$REPO_ROOT/bin/lint-manuscript" "$HOME/.local/bin/lint-manuscript"
+for cli in oa-prior-art lint-manuscript word2pdf audit-docx-omml; do
+  chmod +x "$REPO_ROOT/bin/$cli"
+  ln -sfn "$REPO_ROOT/bin/$cli" "$HOME/.local/bin/$cli"
+done
 
 # 5. Wire repo pre-commit hook (doctor --repo-only + unittest)
 if [[ -d "$REPO_ROOT/.githooks" && -d "$REPO_ROOT/.git" ]]; then
@@ -34,4 +35,4 @@ if [[ -d "$REPO_ROOT/.githooks" && -d "$REPO_ROOT/.git" ]]; then
   git -C "$REPO_ROOT" config core.hooksPath .githooks
 fi
 
-echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit, linked 5 skills + 2 CLIs, and enabled .githooks."
+echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit, linked 5 skills + 4 CLIs, and enabled .githooks."

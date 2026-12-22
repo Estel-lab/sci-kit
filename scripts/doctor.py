@@ -146,6 +146,10 @@ def main() -> int:
         ("crop_pdf_evidence.py --help", ["python3", str(REPO_ROOT / "skills/research-talk-ppt/scripts/crop_pdf_evidence.py"), "--help"]),
         ("audit_pptx_deck.py --help", ["python3", str(REPO_ROOT / "skills/research-talk-ppt/scripts/audit_pptx_deck.py"), "--help"]),
         ("audit_physics_prose.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/audit_physics_prose.py"), "--help"]),
+        ("omml_helper.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/omml_helper.py"), "--help"]),
+        ("audit_docx_omml.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/audit_docx_omml.py"), "--help"]),
+        ("word2pdf --help", ["bash", str(REPO_ROOT / "bin/word2pdf"), "--help"]),
+        ("audit-docx-omml --help", ["bash", str(REPO_ROOT / "bin/audit-docx-omml"), "--help"]),
     ]
     for label, cmd in smoke_cmds:
         try:
@@ -181,7 +185,7 @@ def main() -> int:
     doc.check(not missing_refs, f"Referenced skills ({total_refs - len(missing_refs)}/{total_refs})", ", ".join(missing_refs) if missing_refs else "all present")
 
     # 6. Local CLI symlinks
-    for cli in ("oa-prior-art", "lint-manuscript"):
+    for cli in ("oa-prior-art", "lint-manuscript", "word2pdf", "audit-docx-omml"):
         lp = HOME / ".local/bin" / cli
         doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
 
@@ -195,6 +199,7 @@ def main() -> int:
             missing_mods.append(m)
     doc.check(not missing_mods, f"WSL Python packages ({len(wsl_mods) - len(missing_mods)}/{len(wsl_mods)})", ", ".join(missing_mods) if missing_mods else "all installed")
     doc.check(shutil.which("vale") is not None, "Vale linter binary", shutil.which("vale") or "not on PATH", warn_only=True)
+    doc.check(shutil.which("pandoc") is not None, "Pandoc binary (native OMML)", shutil.which("pandoc") or "not on PATH", warn_only=True)
 
     # 8. NASA ADS token & permissions
     ads_file = HOME / ".config/oa-prior-art/ads_token"

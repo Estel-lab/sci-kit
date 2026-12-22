@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Convert one or more .docx/.doc files to PDF via real Windows Microsoft Word COM (FileFormat=17),
+# with optional PNG page rendering via pdftoppm for visual QA.
+
+DISTRO="${WSL_DISTRO_NAME:-Ubuntu}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  word2pdf <in.docx> [out.pdf] [--pages <png_dir>] [--dpi 130]
+  word2pdf <a.docx> <b.docx> ... --outdir <pdf_dir> [--pages <png_dir>] [--dpi 130]
+
+Converts Word documents to PDF using real Windows Microsoft Word COM (wdFormatPDF=17)
+via a local Windows temp copy (safe against WSL UNC locks). Reuses one Word instance
+for batch conversions. Optional --pages renders PNGs with pdftoppm for visual QA.
+
+Environment:
+  WIN_PYTHON   Optional path to Windows python.exe with pywin32 installed.
+               Auto-discovered from /mnt/c/Users/*/{miniconda3,anaconda3}/python.exe if unset.
+EOF
+}
+
+resolve_win_python() {
+  if [[ -n "${WIN_PYTHON:-}" && -x "${WIN_PYTHON}" ]]; then
+    printf '%s\n' "${WIN_PYTHON}"
+    return 0
+  fi
+  local cand
+  shopt -s nullglob
+  for cand in /mnt/c/Users/*/miniconda3/python.exe /mnt/c/Users/*/anaconda3/python.exe; do
+    if [[ -x "$cand" ]]; then
+      shopt -u nullglob
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  shopt -u nullglob
+  return 1
+}
+
+to_win_path() {
+  local p="$1"
+  if command -v wslpath >/dev/null 2>&1; then
+    wslpath -w "$p"
+  else
+    printf '\\\\wsl.localhost\\%s%s\n' "$DISTRO" "${p//\//\\}"
+  fi
+}
+
+OUTDIR=""
+PAGES_DIR=""
+DPI="130"
+POSITIONAL=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --outdir)
+      [[ $# -ge 2 ]] || { echo "word2pdf: --outdir requires a value" >&2; exit 2; }
+      OUTDIR="$2"
+      shift 2
+      ;;
+    --pages)
+      [[ $# -ge 2 ]] || { echo "word2pdf: --pages requires a value" >&2; exit 2; }
+      PAGES_DIR="$2"
+      shift 2
+      ;;
+    --dpi)
+      [[ $# -ge 2 ]] || { echo "word2pdf: --dpi requires a value" >&2; exit 2; }
+      DPI="$2"
+      shift 2
+      ;;
+    -*)
+      echo "word2pdf: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      POSITIONAL+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#POSITIONAL[@]} -eq 0 ]]; then
+  usage >&2
+  exit 2
+fi
+
+WIN_PY="$(resolve_win_python || true)"
+if [[ -z "$WIN_PY" ]]; then
+  echo "word2pdf: Windows Python not found (set WIN_PYTHON to python.exe with pywin32)" >&2
+  exit 1
+fi
+
+PAIRS=()
+PDF_OUTPUTS=()
+
+if [[ -n "$OUTDIR" ]]; then
+  mkdir -p "$OUTDIR"
+  outdir_abs=$(readlink -f "$OUTDIR")
+  for src in "${POSITIONAL[@]}"; do
+    [[ -f "$src" ]] || { echo "word2pdf: input file not found: $src" >&2; exit 2; }
+    src_abs=$(readlink -f "$src")
+    base=$(basename "$src_abs")
+    stem="${base%.*}"
+    dst_abs="${outdir_abs}/${stem}.pdf"
+    PAIRS+=("$(to_win_path "$src_abs")" "$(to_win_path "$dst_abs")")
+    PDF_OUTPUTS+=("$dst_abs")
+  done
+elif [[ ${#POSITIONAL[@]} -eq 2 && "${POSITIONAL[1]}" == *.pdf ]]; then
+  [[ -f "${POSITIONAL[0]}" ]] || { echo "word2pdf: input file not found: ${POSITIONAL[0]}" >&2; exit 2; }
+  src_abs=$(readlink -f "${POSITIONAL[0]}")
+  mkdir -p "$(dirname "${POSITIONAL[1]}")"
+  dst_abs=$(readlink -m "${POSITIONAL[1]}")
+  PAIRS+=("$(to_win_path "$src_abs")" "$(to_win_path "$dst_abs")")
+  PDF_OUTPUTS+=("$dst_abs")
+else
+  for src in "${POSITIONAL[@]}"; do
+    [[ -f "$src" ]] || { echo "word2pdf: input file not found: $src" >&2; exit 2; }
+    src_abs=$(readlink -f "$src")
+    dst_abs="${src_abs%.*}.pdf"
+    PAIRS+=("$(to_win_path "$src_abs")" "$(to_win_path "$dst_abs")")
+    PDF_OUTPUTS+=("$dst_abs")
+  done
+fi
+
+PY_CODE=$(cat <<'PYEOF'
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+import win32com.client
+
+args = sys.argv[1:]
+if len(args) < 2 or len(args) % 2 != 0:
+    sys.stderr.write("word2pdf internal error: expected src/dst path pairs\n")
+    sys.exit(2)
+
+pairs = [(Path(args[i]), Path(args[i + 1])) for i in range(0, len(args), 2)]
+
+word = win32com.client.DispatchEx("Word.Application")
+word.Visible = False
+word.DisplayAlerts = 0
+try:
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        for idx, (src, dst) in enumerate(pairs):
+            tmp_in = td_path / f"in_{idx}{src.suffix}"
+            tmp_pdf = td_path / f"out_{idx}.pdf"
+            shutil.copy2(src, tmp_in)
+            doc = word.Documents.Open(str(tmp_in), ReadOnly=True)
+            try:
+                doc.SaveAs(str(tmp_pdf), FileFormat=17)  # wdFormatPDF = 17
+            finally:
+                doc.Close(False)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(tmp_pdf, dst)
+            print(f"[word2pdf] {src.name} -> {dst.name} ({dst.stat().st_size:,} bytes)")
+finally:
+    word.Quit()
+PYEOF
+)
+
+"$WIN_PY" -c "$PY_CODE" "${PAIRS[@]}" </dev/null
+
+if [[ -n "$PAGES_DIR" ]]; then
+  if ! command -v pdftoppm >/dev/null 2>&1; then
+    echo "word2pdf: pdftoppm not found; skipping PNG rendering" >&2
+    exit 1
+  fi
+  mkdir -p "$PAGES_DIR"
+  for pdf in "${PDF_OUTPUTS[@]}"; do
+    stem=$(basename "${pdf%.pdf}")
+    if [[ ${#PDF_OUTPUTS[@]} -eq 1 ]]; then
+      prefix="${PAGES_DIR}/page"
+    else
+      prefix="${PAGES_DIR}/${stem}-page"
+    fi
+    rm -f "${prefix}"-*.png
+    pdftoppm -png -r "$DPI" "$pdf" "$prefix"
+    ls -1 "${prefix}"-*.png
+  done
+fi

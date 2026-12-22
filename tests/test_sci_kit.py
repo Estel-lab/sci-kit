@@ -228,5 +228,89 @@ class TestPptxDeckAuditor(unittest.TestCase):
             self.assertEqual(prs2.slides[2]._element.get("show"), "0")
 
 
+class TestOmmlHelperAndDocxAuditor(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.omml = _load_module(
+            "omml_helper_mod",
+            REPO_ROOT / "skills/physics-paper-craft/scripts/omml_helper.py",
+        )
+        cls.auditor = _load_module(
+            "audit_docx_omml_mod",
+            REPO_ROOT / "skills/physics-paper-craft/scripts/audit_docx_omml.py",
+        )
+
+    def test_sanitize_preserves_cases_rowbreak_and_rewrites_nested_paren_pow(self) -> None:
+        expr = r"\begin{cases} a, & \mathrm{M2a}, \\ \sum_j b_j, & \mathrm{M2b}. \end{cases}"
+        san = self.omml.sanitize_latex_for_mathml(expr)
+        self.assertIn(r"\\ \sum_j", san)
+        self.assertNotIn(r"\\text{ }", san)
+
+        inv = self.omml.sanitize_latex_for_mathml(r"(I - Q(m\alpha))^{-1}")
+        self.assertIn(r"\left[I - Q(m\alpha)\right]^{-1}", inv)
+
+        with self.assertRaises(ValueError):
+            self.omml.sanitize_latex_for_mathml(r"\underbrace{x + y}_{\text{Term I}}")
+        with self.assertRaises(ValueError):
+            self.omml.sanitize_latex_for_mathml("a + \x07lpha")
+
+        findings = self.omml.check_latex_source(r"\underbrace{x}_a + (I - Q(m\alpha))^{-1}")
+        rules = {f["rule"] for f in findings}
+        self.assertIn("OMML-UNSAFE-UNDERBRACE", rules)
+        self.assertIn("OMML-NESTED-PAREN-POWER", rules)
+
+    def test_audit_docx_passes_clean_and_catches_all_defects(self) -> None:
+        import zipfile
+
+        clean_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+            ' xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+            "<w:body>"
+            "<w:p><w:r><w:t>Clean derivation.</w:t></w:r>"
+            "<m:oMath><m:d><m:e><m:r><m:t>I - Q</m:t></m:r></m:e></m:d></m:oMath></w:p>"
+            "<w:tbl><w:tblPr><w:tblW w:w='9000' w:type='dxa'/></w:tblPr>"
+            "<w:tblGrid><w:gridCol w:w='9000'/></w:tblGrid>"
+            "<w:tr><w:tc><w:tcPr><w:shd w:val='clear' w:fill='F4F7FB'/></w:tcPr>"
+            "<w:p><w:r><w:t>OK</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+            "</w:body></w:document>"
+        )
+        dirty_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+            ' xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+            "<w:body>"
+            "<w:p><w:r><w:t>Leaked $x + y$ raw math</w:t></w:r>"
+            "<m:oMath>"
+            "<m:d><m:e/></m:d>"
+            "<m:groupChr><m:e><m:r><m:t>a</m:t></m:r></m:e></m:groupChr>"
+            "<m:r><m:t>text</m:t></m:r>"
+            "</m:oMath></w:p>"
+            "<w:tbl><w:tr><w:tc><w:tcPr><w:shd w:val='solid' w:fill='000000'/></w:tcPr>"
+            "<w:p><w:r><w:t>Bad</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+            "</w:body></w:document>"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            clean_p = Path(td) / "clean.docx"
+            with zipfile.ZipFile(clean_p, "w") as zf:
+                zf.writestr("word/document.xml", clean_xml)
+            rep_clean = self.auditor.audit_docx(clean_p)
+            self.assertEqual(rep_clean["counts"]["FAIL"], 0, rep_clean["findings"])
+            self.assertEqual(rep_clean["counts"]["WARN"], 0, rep_clean["findings"])
+
+            dirty_p = Path(td) / "dirty.docx"
+            with zipfile.ZipFile(dirty_p, "w") as zf:
+                zf.writestr("word/", "")  # triggers ZIP-DIR-ENTRY
+                zf.writestr("word/document.xml", dirty_xml)
+            rep_dirty = self.auditor.audit_docx(dirty_p)
+            rules = {f["rule"] for f in rep_dirty["findings"]}
+            self.assertIn("ZIP-DIR-ENTRY", rules)
+            self.assertIn("OMML-EMPTY-DELIMITER", rules)
+            self.assertIn("OMML-COLLAPSED-GROUPCHR", rules)
+            self.assertIn("OMML-LEAKED-TEXT-TOKEN", rules)
+            self.assertIn("PROSE-RAW-LATEX-LEAK", rules)
+            self.assertIn("TABLE-SOLID-SHADING", rules)
+
+
 if __name__ == "__main__":
     unittest.main()
