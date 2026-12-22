@@ -41,6 +41,8 @@ open their deeper reference libraries only when a figure needs them:
 - **Chart-form selection & per-sample evidence**:
   `~/.agents/skills/academic-figure-patterns/docs/CLAIM_TO_PATTERN.md`,
   `docs/FORM_LADDER.md`, `docs/ANTI_PATTERNS.md`, and `patterns/`.
+- **PRL multi-panel evidence roles (`D→T→R→M→B`)**:
+  `~/.agents/skills/prl-paper-style/references/figure-atlas.md`.
 - **Complex multi-panel pruning & anti-template layout**:
   `~/.agents/skills/scientific-figure-editor/references/composition.md` and
   `references/handoff.md`.
@@ -79,7 +81,24 @@ open their deeper reference libraries only when a figure needs them:
    - **Comparison**: What against what? (No comparison object → cut or merge.)
    - **Encoding**: Simplest honest chart form (consult `academic-figure-patterns/docs/CLAIM_TO_PATTERN.md` & `FORM_LADDER.md` if per-sample/complex).
    - **Counterfactual**: What would the panel look like if the claim were false?
-3. **Prune & organize reading order** (absorbed from `scientific-figure-editor`):
+3. **Anti-monotony & form-diversity gate (clarity over gimmicks)**:
+   - **Per-sample / 2D data first**: When raw per-sample arrays, distributions,
+     or 2D field grids exist, evaluate a higher information layer before
+     defaulting to summary-only mean lines (`FORM_LADDER.md`) — but enforce the
+     numerical load-bearing & counterfactual test (keep a crisp 1D line plot
+     whenever continuous 1D physics like $M(V)$ or $F(M)$ is the clearest
+     encoding; never add showy radar charts or decorative contours).
+   - **Heterogeneous panel roles (`D → T → R → M → B`)**: Assign each panel an
+     explicit evidence role (`figure-atlas.md`) so adjacent panels with
+     different jobs naturally use distinct forms rather than repeating plain
+     line plots:
+     - *Regime / phase boundary* → 2D phase map / `pcolormesh` + contour (`TwoSlopeNorm`)
+     - *Non-Gaussian / tail suppression* → log-y ECDF / exceedance curve + ridge/violin distribution
+     - *Counterfactual / surrogate test* → difference plot against zero line or paired diagonal cloud
+     - *Mechanism / factor breakdown* → waterfall, dumbbell, or stacked budget bar
+     - *Multi-metric trade-off* → Pareto frontier scatter + direction arrow
+     - *Summary / degenerate control* → compressed narrow strip or compact last panel
+4. **Prune & organize reading order** (absorbed from `scientific-figure-editor`):
    - Ask per panel: *"Which inference step breaks if we remove it?"* Classify each
      panel as `Keep` / `Merge` / `Compress` / `Move to SI` / `Drop from candidate`.
    - Define the reading hierarchy (1st glance primary contrast → 2nd step
@@ -92,8 +111,11 @@ open their deeper reference libraries only when a figure needs them:
 ### 1b. Render 2–3 Distinct Architectures & Present Round-1 HTML
 - Build **2–3 genuinely distinct architecture candidates** on the same paper
   width and same real dataset — each must change at least one reasoning path
-  (e.g., *side-by-side shared-scale matrix* vs *hero overview + side-strip zoom*
-  vs *compressed control strip + mechanism stack*).
+  **and at least 2 candidates must differ in chart-form / information-layer
+  combination** (never 3 horizontal/vertical rearrangements of the same line
+  plots; e.g., *Candidate A: clean 1D baseline* vs *Candidate B: 2D phase map +
+  distribution/difference heterogeneous mix* vs *Candidate C: mechanism
+  schematic + paired cloud + compressed control strip*).
 - **Render Round-1 candidates in neutral monochrome/grayscale placeholder ink**
   (e.g., `#111111`, `#555555`, `#999999`, plus distinct linestyles/markers) so
   color never biases layout evaluation.
