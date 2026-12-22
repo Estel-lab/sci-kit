@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "description": "Default Round-2 palette candidates always included in paper-figure-style HTML comparisons unless explicitly overridden.",
+  "default_chrome": {
+    "name": "Candidate C — IPT Inward-Tick Box",
+    "frame_hex": "#111111",
+    "frame_lw_pt": 0.72,
+    "four_sided_box": true,
+    "ticks_direction": "inward",
+    "gridlines": false,
+    "font_family": "Arial",
+    "frameless_legend": true
+  },
+  "presets": [
+    {
+      "id": "origin_arch_a",
+      "name": "Default 1 — Origin 3-Primary + Architecture A",
+      "badge": "Default Primary",
+      "description": "High-clarity Origin 3-primary anchor + Amethyst Violet; vivid on both screen/PPT and print, zero semantic collision.",
+      "swatches": [
+        {"hex": "#606060", "role": "baseline", "label": "PIN Charcoal (Baseline / Control)"},
+        {"hex": "#1B83FE", "role": "primary", "label": "Azure Blue (Primary / Steep)"},
+        {"hex": "#FB4E48", "role": "highlight", "label": "Coral Red (Anomaly / Highlight)"},
+        {"hex": "#8B46C8", "role": "accent4", "label": "Amethyst Violet (4th Series / ENF)"}
+      ],
+      "alt_accent4": [
+        {"hex": "#1CA35A", "label": "Emerald Green (Origin Candy 4th)"},
+        {"hex": "#009E8E", "label": "Teal Jade (180° complement to #FB4E48)"},
+        {"hex": "#E08A00", "label": "Amber Gold (180° complement to #1B83FE)"}
+      ],
+      "ink_hex": "#111111"
+    },
+    {
+      "id": "lab_classic_quartet",
+      "name": "Default 2 — Lab Classic Quartet (OL / IPT / TED)",
+      "badge": "Default Print Classic",
+      "description": "Muted, restrained print palette distilled from published OL 2025 / IPT 2026 / IEEE TED 2026 figures.",
+      "swatches": [
+        {"hex": "#262626", "role": "baseline", "label": "Charcoal (Baseline / Reference)"},
+        {"hex": "#386CB0", "role": "primary", "label": "Steel Blue (Primary Series)"},
+        {"hex": "#C83232", "role": "highlight", "label": "Lab Crimson (Highlight / Key Curve)"},
+        {"hex": "#2D8A68", "role": "accent4", "label": "Forest Emerald (4th Series)"},
+        {"hex": "#8A6B9E", "role": "accent5", "label": "Muted Plum (5th Series / Auxiliary)"}
+      ],
+      "ink_hex": "#111111"
+    }
+  ]
+}

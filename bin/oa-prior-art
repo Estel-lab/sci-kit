@@ -1,0 +1,1003 @@
+#!/usr/bin/env python3
+"""
+Multi-source zero-dependency academic prior-art CLI backed by:
+  - OpenAlex  (default, ~300M+ core corpus, boolean filters & citation counts)
+  - Crossref  (authoritative DOI/journal/volume/page metadata & bibliographic search)
+  - arXiv     (same-day preprints via official Atom API)
+  - NASA ADS  (APS/AIP/IOP/SPIE physics classics & abstracts; free token via ADS_API_KEY)
+
+Backward-compatible with all legacy OpenAlex flags (--filter, --search, --doi, --n, --max-abst).
+
+Examples:
+  oa-prior-art --filter 'title_and_abstract.search:"impact ionization" "excess noise"' --n 8
+  oa-prior-art --search "HgCdTe avalanche photodiode excess noise" --source all --year-from 2020 --n 6
+  oa-prior-art --search "ti:avalanche AND abs:kurtosis" --source arxiv --n 5
+  oa-prior-art --doi 10.1103/PhysRevLett.124.010401
+  oa-prior-art --arxiv-id 2401.12345
+  oa-prior-art --search "McIntyre avalanche noise" --source ads --n 5
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import html
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+USER_AGENT = "oa-prior-art/2.0 (mailto:prior-art-audit@example.com)"
+ADS_TOKEN_FILE = Path.home() / ".config" / "oa-prior-art" / "ads_token"
+ADS_TOKEN_HELP = (
+    "set ADS_API_KEY (or NASA_ADS_TOKEN) or save token to ~/.config/oa-prior-art/ads_token "
+    "(free token: https://ui.adsabs.harvard.edu/user/settings/token)"
+)
+
+ATOM_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
+
+
+def clean_ws(text: str | None) -> str:
+    if not text:
+        return ""
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+def strip_xml_tags(text: str | None) -> str:
+    if not text:
+        return ""
+    no_tags = re.sub(r"<[^>]+>", " ", text)
+    return clean_ws(html.unescape(no_tags))
+
+
+def normalize_doi(doi: str | None) -> str:
+    if not doi:
+        return ""
+    d = doi.strip()
+    for prefix in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi:", "DOI:"):
+        if d.startswith(prefix):
+            d = d[len(prefix):]
+    return d.strip().lower()
+
+
+def normalize_title_key(title: str | None) -> str:
+    if not title:
+        return ""
+    return re.sub(r"[^a-z0-9]+", "", title.lower())[:120]
+
+
+def reconstruct_abstract(inv: dict[str, list[int]] | None) -> str:
+    if not inv:
+        return ""
+    words = {pos: wd for wd, positions in inv.items() for pos in positions}
+    return clean_ws(" ".join(words[i] for i in sorted(words)))
+
+
+def http_get(url: str, headers: dict[str, str] | None = None, timeout: int = 20, retries: int = 2) -> bytes:
+    req_headers = {"User-Agent": USER_AGENT}
+    if headers:
+        req_headers.update(headers)
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        req = urllib.request.Request(url, headers=req_headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:
+            last_err = exc
+            if attempt + 1 < retries:
+                continue
+            raise
+    assert last_err is not None
+    raise last_err
+
+
+def http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 20) -> dict[str, Any]:
+    raw = http_get(url, headers=headers, timeout=timeout)
+    return json.loads(raw.decode("utf-8", errors="replace"))
+
+
+def resolve_ads_token(cli_token: str | None) -> str | None:
+    for candidate in (cli_token, os.environ.get("ADS_API_KEY"), os.environ.get("NASA_ADS_TOKEN")):
+        if candidate and candidate.strip():
+            return candidate.strip()
+    if ADS_TOKEN_FILE.is_file():
+        tok = ADS_TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if tok:
+            return tok
+    return None
+
+
+def make_record(
+    *,
+    source: str,
+    title: str,
+    year: int | None = None,
+    authors: list[str] | None = None,
+    venue: str = "",
+    doi: str = "",
+    arxiv_id: str = "",
+    bibcode: str = "",
+    url: str = "",
+    citations: int | None = None,
+    abstract: str = "",
+    volume: str = "",
+    issue: str = "",
+    pages: str = "",
+) -> dict[str, Any]:
+    doi_norm = normalize_doi(doi)
+    return {
+        "sources": [source],
+        "title": clean_ws(title),
+        "year": year,
+        "authors": [clean_ws(a) for a in (authors or []) if clean_ws(a)],
+        "venue": clean_ws(venue),
+        "doi": doi_norm,
+        "arxiv_id": clean_ws(arxiv_id),
+        "bibcode": clean_ws(bibcode),
+        "url": clean_ws(url) or (f"https://doi.org/{doi_norm}" if doi_norm else ""),
+        "citations": citations,
+        "abstract": clean_ws(abstract),
+        "volume": clean_ws(volume),
+        "issue": clean_ws(issue),
+        "pages": clean_ws(pages),
+    }
+
+
+# ---------------------------------------------------------------------------
+# OpenAlex
+# ---------------------------------------------------------------------------
+def _openalex_work_to_record(w: dict[str, Any]) -> dict[str, Any]:
+    authors = [
+        (a.get("author") or {}).get("display_name", "")
+        for a in (w.get("authorships") or [])[:6]
+    ]
+    venue = ((w.get("primary_location") or {}).get("source") or {}).get("display_name", "") or ""
+    biblio = w.get("biblio") or {}
+    first_p = biblio.get("first_page") or ""
+    last_p = biblio.get("last_page") or ""
+    pages = f"{first_p}-{last_p}" if first_p and last_p and first_p != last_p else (first_p or last_p)
+    return make_record(
+        source="openalex",
+        title=w.get("title") or "",
+        year=w.get("publication_year"),
+        authors=authors,
+        venue=venue,
+        doi=w.get("doi") or "",
+        url=w.get("doi") or w.get("id") or "",
+        citations=w.get("cited_by_count"),
+        abstract=reconstruct_abstract(w.get("abstract_inverted_index")),
+        volume=str(biblio.get("volume") or ""),
+        issue=str(biblio.get("issue") or ""),
+        pages=pages,
+    )
+
+
+def openalex_search(
+    *,
+    oa_filter: str | None = None,
+    query: str | None = None,
+    n: int = 8,
+    year_from: int | None = None,
+    timeout: int = 20,
+) -> tuple[int | None, list[dict[str, Any]]]:
+    params: dict[str, Any] = {
+        "per-page": n,
+        "sort": "cited_by_count:desc",
+        "select": "id,doi,title,publication_year,cited_by_count,authorships,primary_location,abstract_inverted_index,biblio",
+    }
+    filters: list[str] = []
+    if oa_filter:
+        filters.append(oa_filter)
+    if year_from is not None:
+        filters.append(f"from_publication_date:{year_from}-01-01")
+    if filters:
+        params["filter"] = ",".join(filters)
+    if query:
+        params["search"] = query
+    data = http_get_json("https://api.openalex.org/works?" + urllib.parse.urlencode(params), timeout=timeout)
+    total = (data.get("meta") or {}).get("count")
+    records = [_openalex_work_to_record(w) for w in data.get("results") or []]
+    return total, records
+
+
+def openalex_doi(doi: str, timeout: int = 20) -> dict[str, Any]:
+    clean = normalize_doi(doi)
+    url = f"https://api.openalex.org/works/https://doi.org/{urllib.parse.quote(clean, safe='/')}"
+    w = http_get_json(url, timeout=timeout)
+    return _openalex_work_to_record(w)
+
+
+# ---------------------------------------------------------------------------
+# Crossref
+# ---------------------------------------------------------------------------
+def _crossref_item_to_record(item: dict[str, Any]) -> dict[str, Any]:
+    titles = item.get("title") or []
+    title = titles[0] if titles else ""
+    authors: list[str] = []
+    for a in (item.get("author") or [])[:6]:
+        given = (a.get("given") or "").strip()
+        family = (a.get("family") or "").strip()
+        name = f"{given} {family}".strip() if (given or family) else (a.get("name") or "")
+        if name:
+            authors.append(name)
+    year = None
+    for key in ("published-print", "published-online", "issued", "created"):
+        parts = ((item.get(key) or {}).get("date-parts") or [[]])[0]
+        if parts and isinstance(parts[0], int):
+            year = parts[0]
+            break
+    containers = item.get("container-title") or []
+    venue = containers[0] if containers else ""
+    return make_record(
+        source="crossref",
+        title=title,
+        year=year,
+        authors=authors,
+        venue=venue,
+        doi=item.get("DOI") or "",
+        url=item.get("URL") or "",
+        citations=item.get("is-referenced-by-count"),
+        abstract=strip_xml_tags(item.get("abstract")),
+        volume=str(item.get("volume") or ""),
+        issue=str(item.get("issue") or ""),
+        pages=str(item.get("page") or ""),
+    )
+
+
+def crossref_search(
+    *,
+    query: str,
+    n: int = 8,
+    year_from: int | None = None,
+    timeout: int = 20,
+) -> tuple[int | None, list[dict[str, Any]]]:
+    params: dict[str, Any] = {
+        "query.bibliographic": query,
+        "rows": n,
+        "sort": "relevance",
+        "select": "DOI,title,author,container-title,issued,published-print,published-online,is-referenced-by-count,abstract,volume,issue,page,URL",
+    }
+    if year_from is not None:
+        params["filter"] = f"from-pub-date:{year_from}-01-01"
+    data = http_get_json("https://api.crossref.org/works?" + urllib.parse.urlencode(params), timeout=timeout)
+    msg = data.get("message") or {}
+    total = msg.get("total-results")
+    records = [_crossref_item_to_record(it) for it in msg.get("items") or []]
+    return total, records
+
+
+def crossref_doi(doi: str, timeout: int = 20) -> dict[str, Any]:
+    clean = normalize_doi(doi)
+    url = f"https://api.crossref.org/works/{urllib.parse.quote(clean, safe='')}"
+    data = http_get_json(url, timeout=timeout)
+    return _crossref_item_to_record(data.get("message") or {})
+
+
+# ---------------------------------------------------------------------------
+# arXiv
+# ---------------------------------------------------------------------------
+def _parse_arxiv_feed(xml_bytes: bytes) -> list[dict[str, Any]]:
+    root = ET.fromstring(xml_bytes)
+    records: list[dict[str, Any]] = []
+    for entry in root.findall("atom:entry", ATOM_NS):
+        raw_id = clean_ws(entry.findtext("atom:id", default="", namespaces=ATOM_NS))
+        arxiv_id = raw_id.rsplit("/abs/", 1)[-1] if "/abs/" in raw_id else raw_id
+        title = clean_ws(entry.findtext("atom:title", default="", namespaces=ATOM_NS))
+        if not title or title.lower() == "error":
+            continue
+        summary = clean_ws(entry.findtext("atom:summary", default="", namespaces=ATOM_NS))
+        published = clean_ws(entry.findtext("atom:published", default="", namespaces=ATOM_NS))
+        year = int(published[:4]) if len(published) >= 4 and published[:4].isdigit() else None
+        authors = [
+            clean_ws(a.findtext("atom:name", default="", namespaces=ATOM_NS))
+            for a in entry.findall("atom:author", ATOM_NS)[:6]
+        ]
+        doi = clean_ws(entry.findtext("arxiv:doi", default="", namespaces=ATOM_NS))
+        jref = clean_ws(entry.findtext("arxiv:journal_ref", default="", namespaces=ATOM_NS))
+        pcat_el = entry.find("arxiv:primary_category", ATOM_NS)
+        pcat = pcat_el.attrib.get("term", "") if pcat_el is not None else ""
+        venue = jref if jref else (f"arXiv:{pcat}" if pcat else "arXiv")
+        records.append(
+            make_record(
+                source="arxiv",
+                title=title,
+                year=year,
+                authors=authors,
+                venue=venue,
+                doi=doi,
+                arxiv_id=arxiv_id,
+                url=raw_id or f"https://arxiv.org/abs/{arxiv_id}",
+                citations=None,
+                abstract=summary,
+            )
+        )
+    return records
+
+
+def _format_arxiv_query(query: str) -> str:
+    # Respect explicit arXiv field prefixes if user already provided them
+    if re.search(r"\b(?:ti|au|abs|co|jr|cat|rn|id|all):", query):
+        return query
+    # Split quoted phrases and bare words into ANDed all: terms
+    tokens = re.findall(r'"[^"]+"|\S+', query)
+    if not tokens:
+        return f"all:{query}"
+    parts = [f"all:{tok}" for tok in tokens if tok.upper() not in ("AND", "OR", "ANDNOT")]
+    return " AND ".join(parts) if parts else f"all:{query}"
+
+
+def arxiv_search(
+    *,
+    query: str,
+    n: int = 8,
+    year_from: int | None = None,
+    timeout: int = 20,
+) -> tuple[int | None, list[dict[str, Any]]]:
+    fetch_n = max(n * 3, 20) if year_from is not None else n
+    params = {
+        "search_query": _format_arxiv_query(query),
+        "start": 0,
+        "max_results": fetch_n,
+        "sortBy": "relevance",
+        "sortOrder": "descending",
+    }
+    raw = http_get("https://export.arxiv.org/api/query?" + urllib.parse.urlencode(params), timeout=timeout)
+    records = _parse_arxiv_feed(raw)
+    if year_from is not None:
+        records = [r for r in records if r["year"] is not None and r["year"] >= year_from]
+    return None, records[:n]
+
+
+def arxiv_lookup(arxiv_id: str, timeout: int = 20) -> list[dict[str, Any]]:
+    clean_id = arxiv_id.strip().removeprefix("arXiv:").removeprefix("arxiv:")
+    url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({"id_list": clean_id})
+    raw = http_get(url, timeout=timeout)
+    return _parse_arxiv_feed(raw)
+
+
+# ---------------------------------------------------------------------------
+# NASA ADS
+# ---------------------------------------------------------------------------
+def _ads_doc_to_record(doc: dict[str, Any]) -> dict[str, Any]:
+    titles = doc.get("title") or []
+    title = titles[0] if titles else ""
+    dois = doc.get("doi") or []
+    doi = dois[0] if dois else ""
+    year_raw = doc.get("year")
+    year = int(year_raw) if year_raw and str(year_raw).isdigit() else None
+    arxiv_id = ""
+    for ident in doc.get("identifier") or []:
+        if isinstance(ident, str) and ident.lower().startswith("arxiv:"):
+            arxiv_id = ident.split(":", 1)[1].strip()
+            break
+    pages_list = doc.get("page") or []
+    pages = str(pages_list[0]) if pages_list else ""
+    bibcode = doc.get("bibcode") or ""
+    return make_record(
+        source="ads",
+        title=title,
+        year=year,
+        authors=(doc.get("author") or [])[:6],
+        venue=doc.get("pub") or "",
+        doi=doi,
+        arxiv_id=arxiv_id,
+        bibcode=bibcode,
+        url=f"https://ui.adsabs.harvard.edu/abs/{bibcode}" if bibcode else "",
+        citations=doc.get("citation_count"),
+        abstract=doc.get("abstract") or "",
+        volume=str(doc.get("volume") or ""),
+        issue=str(doc.get("issue") or ""),
+        pages=pages,
+    )
+
+
+def ads_search(
+    *,
+    query: str,
+    token: str,
+    n: int = 8,
+    year_from: int | None = None,
+    timeout: int = 20,
+) -> tuple[int | None, list[dict[str, Any]]]:
+    q = f"({query}) year:{year_from}-9999" if year_from is not None else query
+    params = {
+        "q": q,
+        "fl": "bibcode,title,author,year,pub,doi,abstract,citation_count,identifier,volume,issue,page",
+        "rows": n,
+        "sort": "citation_count desc",
+    }
+    data = http_get_json(
+        "https://api.adsabs.harvard.edu/v1/search/query?" + urllib.parse.urlencode(params),
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=timeout,
+    )
+    resp = data.get("response") or {}
+    total = resp.get("numFound")
+    records = [_ads_doc_to_record(d) for d in resp.get("docs") or []]
+    return total, records
+
+
+def ads_doi(doi: str, token: str, timeout: int = 20) -> dict[str, Any] | None:
+    clean = normalize_doi(doi)
+    _, recs = ads_search(query=f'doi:"{clean}"', token=token, n=1, timeout=timeout)
+    return recs[0] if recs else None
+
+
+# ---------------------------------------------------------------------------
+# Merge & Output
+# ---------------------------------------------------------------------------
+def merge_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate by DOI -> arXiv ID -> normalized title, keeping richest metadata."""
+    merged: list[dict[str, Any]] = []
+    by_key: dict[str, dict[str, Any]] = {}
+
+    for rec in records:
+        keys: list[str] = []
+        if rec["doi"]:
+            keys.append("doi:" + rec["doi"])
+        if rec["arxiv_id"]:
+            keys.append("arxiv:" + rec["arxiv_id"].split("v", 1)[0].lower())
+        tkey = normalize_title_key(rec["title"])
+        if tkey:
+            keys.append("title:" + tkey)
+
+        hit = next((by_key[k] for k in keys if k in by_key), None)
+        if hit is None:
+            item = dict(rec)
+            item["sources"] = list(rec["sources"])
+            merged.append(item)
+            for k in keys:
+                by_key[k] = item
+            continue
+
+        for src in rec["sources"]:
+            if src not in hit["sources"]:
+                hit["sources"].append(src)
+        # Prefer Crossref bibliographic metadata for journal/volume/issue/pages if present
+        if "crossref" in rec["sources"]:
+            for fld in ("venue", "volume", "issue", "pages", "title"):
+                if rec.get(fld):
+                    hit[fld] = rec[fld]
+        else:
+            for fld in ("venue", "volume", "issue", "pages", "doi", "arxiv_id", "bibcode", "url"):
+                if not hit.get(fld) and rec.get(fld):
+                    hit[fld] = rec[fld]
+        if not hit["year"] and rec["year"]:
+            hit["year"] = rec["year"]
+        if len(rec["authors"]) > len(hit["authors"]):
+            hit["authors"] = rec["authors"]
+        if len(rec["abstract"]) > len(hit["abstract"]):
+            hit["abstract"] = rec["abstract"]
+        if rec["citations"] is not None:
+            if hit["citations"] is None or rec["citations"] > hit["citations"]:
+                hit["citations"] = rec["citations"]
+        for k in keys:
+            by_key.setdefault(k, hit)
+
+    return merged
+
+
+def format_record(rec: dict[str, Any], max_abst: int) -> str:
+    src_tag = ",".join(rec["sources"])
+    year = rec["year"] if rec["year"] is not None else "n.d."
+    cit = f"cit={rec['citations']}" if rec["citations"] is not None else "cit=n/a"
+    auths = ", ".join(rec["authors"][:4])
+    if len(rec["authors"]) > 4:
+        auths += " et al."
+    bib_parts = [p for p in (rec["venue"], rec["volume"], rec["pages"]) if p]
+    venue_str = " ".join(bib_parts)
+    ids: list[str] = []
+    if rec["doi"]:
+        ids.append(f"https://doi.org/{rec['doi']}")
+    if rec["arxiv_id"]:
+        ids.append(f"arXiv:{rec['arxiv_id']}")
+    if rec["bibcode"]:
+        ids.append(f"ADS:{rec['bibcode']}")
+    id_str = " | ".join(ids) if ids else rec["url"]
+    lines = [f"- [{src_tag}] ({year}) [{cit}] {auths} | {rec['title']} | {venue_str} | {id_str}"]
+    if rec["abstract"]:
+        abst = rec["abstract"][:max_abst]
+        if len(rec["abstract"]) > max_abst:
+            abst += "..."
+        lines.append(f"  ABST: {abst}")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# BibTeX Batch Verification (--verify-bib)
+# ---------------------------------------------------------------------------
+def _ascii_fold(text: str) -> str:
+    norm = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in norm if not unicodedata.combining(ch))
+
+
+def _strip_latex(text: str) -> str:
+    if not text:
+        return ""
+    s = html.unescape(text)
+    # Remove common LaTeX accent commands while keeping base letters
+    s = re.sub(r"\\[\"'`^~=.uvHc]\{?([A-Za-z])\}?", r"\1", s)
+    s = re.sub(r"\\[A-Za-z]+\s*", " ", s)
+    s = s.replace("{", "").replace("}", "")
+    return clean_ws(s)
+
+
+def _extract_first_surname(author_raw: str) -> str:
+    s = _strip_latex(author_raw)
+    if not s:
+        return ""
+    first = re.split(r"\s+and\s+", s, maxsplit=1, flags=re.I)[0].strip()
+    if "," in first:
+        surname = first.split(",", 1)[0].strip()
+    else:
+        parts = [p for p in re.split(r"\s+", first) if p]
+        surname = parts[-1] if parts else ""
+    return re.sub(r"[^a-z0-9]", "", _ascii_fold(surname).lower())
+
+
+def _record_first_surname(authors: list[str]) -> str:
+    if not authors:
+        return ""
+    return _extract_first_surname(authors[0])
+
+
+def _title_similarity(a: str, b: str) -> float:
+    na = re.sub(r"[^a-z0-9\s]+", " ", _ascii_fold(_strip_latex(a)).lower()).strip()
+    nb = re.sub(r"[^a-z0-9\s]+", " ", _ascii_fold(_strip_latex(b)).lower()).strip()
+    if not na or not nb:
+        return 0.0
+    seq = difflib.SequenceMatcher(None, na, nb).ratio()
+    ta, tb = set(na.split()), set(nb.split())
+    jac = len(ta & tb) / max(1, len(ta | tb))
+    return round(0.5 * seq + 0.5 * jac, 3)
+
+
+def parse_bibtex(text: str) -> list[dict[str, str]]:
+    """Minimal stdlib BibTeX parser handling nested braces and quoted values."""
+    entries: list[dict[str, str]] = []
+    i, n = 0, len(text)
+    while i < n:
+        at = text.find("@", i)
+        if at == -1:
+            break
+        m = re.match(r"@([A-Za-z]+)\s*([{(])", text[at:])
+        if not m:
+            i = at + 1
+            continue
+        etype = m.group(1).lower()
+        open_ch = m.group(2)
+        close_ch = "}" if open_ch == "{" else ")"
+        pos = at + m.end()
+        depth = 1
+        start_body = pos
+        while pos < n and depth > 0:
+            ch = text[pos]
+            if ch == open_ch:
+                depth += 1
+            elif ch == close_ch:
+                depth -= 1
+            pos += 1
+        body = text[start_body : pos - 1].strip()
+        i = pos
+        if etype in ("comment", "preamble", "string"):
+            continue
+        comma = body.find(",")
+        if comma == -1:
+            continue
+        key = body[:comma].strip()
+        rest = body[comma + 1 :]
+        fields: dict[str, str] = {"_type": etype, "_key": key}
+        j, mlen = 0, len(rest)
+        while j < mlen:
+            while j < mlen and rest[j] in " \t\r\n,":
+                j += 1
+            if j >= mlen:
+                break
+            fm = re.match(r"([A-Za-z0-9_-]+)\s*=\s*", rest[j:])
+            if not fm:
+                break
+            fname = fm.group(1).lower()
+            j += fm.end()
+            if j >= mlen:
+                break
+            if rest[j] == "{":
+                d = 1
+                j += 1
+                vstart = j
+                while j < mlen and d > 0:
+                    if rest[j] == "{":
+                        d += 1
+                    elif rest[j] == "}":
+                        d -= 1
+                    j += 1
+                val = rest[vstart : j - 1]
+            elif rest[j] == '"':
+                j += 1
+                vstart = j
+                while j < mlen and not (rest[j] == '"' and rest[j - 1] != "\\"):
+                    j += 1
+                val = rest[vstart:j]
+                j += 1
+            else:
+                vstart = j
+                while j < mlen and rest[j] not in ",\r\n}":
+                    j += 1
+                val = rest[vstart:j].strip()
+            fields[fname] = clean_ws(val)
+        entries.append(fields)
+    return entries
+
+
+def verify_bib_entry(
+    entry: dict[str, str],
+    ads_token: str | None,
+    timeout: int = 20,
+) -> dict[str, Any]:
+    key = entry.get("_key", "?")
+    raw_title = _strip_latex(entry.get("title", ""))
+    bib_doi = normalize_doi(entry.get("doi", ""))
+    bib_year_m = re.search(r"\d{4}", entry.get("year", ""))
+    bib_year = int(bib_year_m.group(0)) if bib_year_m else None
+    bib_author = _extract_first_surname(entry.get("author", ""))
+    eprint = clean_ws(entry.get("eprint", "") or entry.get("arxiv", ""))
+    if not eprint:
+        url_m = re.search(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+/[0-9]{7})", entry.get("url", ""), re.I)
+        if url_m:
+            eprint = url_m.group(1)
+
+    recs: list[dict[str, Any]] = []
+    lookup_mode = ""
+
+    # 1. Identifier-first lookup
+    if bib_doi:
+        lookup_mode = "doi"
+        for fn in (
+            lambda: crossref_doi(bib_doi, timeout=timeout),
+            lambda: openalex_doi(bib_doi, timeout=timeout),
+            lambda: ads_doi(bib_doi, token=ads_token, timeout=timeout) if ads_token else None,
+        ):
+            try:
+                r = fn()
+                if r:
+                    recs.append(r)
+            except Exception:
+                pass
+    elif eprint:
+        lookup_mode = "arxiv"
+        try:
+            recs.extend(arxiv_lookup(eprint, timeout=timeout))
+        except Exception:
+            pass
+
+    best: dict[str, Any] | None = merge_records(recs)[0] if recs else None
+
+    # 2. Title fallback search if identifier absent or unresolved
+    if best is None and raw_title:
+        lookup_mode = "title"
+        cands: list[dict[str, Any]] = []
+        for fn in (
+            lambda: crossref_search(query=raw_title, n=3, timeout=timeout)[1],
+            lambda: openalex_search(query=raw_title, n=3, timeout=timeout)[1],
+        ):
+            try:
+                cands.extend(fn())
+            except Exception:
+                pass
+        if ads_token:
+            try:
+                cands.extend(ads_search(query=f'title:"{raw_title[:160]}"', token=ads_token, n=3, timeout=timeout)[1])
+            except Exception:
+                pass
+        merged_cands = merge_records(cands)
+        if merged_cands:
+            scored = sorted(merged_cands, key=lambda r: _title_similarity(raw_title, r["title"]), reverse=True)
+            if _title_similarity(raw_title, scored[0]["title"]) >= 0.72:
+                best = scored[0]
+
+    if best is None:
+        return {
+            "key": key,
+            "status": "NOT_FOUND",
+            "lookup": lookup_mode or "none",
+            "bib_year": bib_year,
+            "verified_year": None,
+            "title_sim": 0.0,
+            "author_match": False,
+            "verified_doi": "",
+            "notes": ["Unverified across Crossref/OpenAlex/ADS/arXiv (check for hallucinated or malformed entry)."],
+            "verified_title": "",
+            "sources": [],
+        }
+
+    sim = _title_similarity(raw_title, best["title"]) if raw_title else 1.0
+    ver_author = _record_first_surname(best["authors"])
+    author_ok = (not bib_author) or (not ver_author) or (bib_author == ver_author)
+    ver_year = best["year"]
+    year_diff = abs(bib_year - ver_year) if (bib_year and ver_year) else 0
+
+    issues: list[str] = []
+    status = "PASS"
+
+    if sim < 0.70:
+        status = "MISMATCH"
+        issues.append(f"title_sim={sim:.2f} (resolved: '{best['title'][:70]}')")
+    elif sim < 0.85:
+        status = "WARN"
+        issues.append(f"partial title match ({sim:.2f})")
+
+    if not author_ok:
+        status = "MISMATCH" if (sim < 0.85 or lookup_mode == "doi") else "WARN"
+        issues.append(f"first author mismatch (bib='{bib_author}' vs verified='{ver_author}')")
+
+    if bib_year and ver_year and year_diff > 1:
+        if status == "PASS":
+            status = "WARN"
+        issues.append(f"year mismatch (bib={bib_year} vs verified={ver_year})")
+    elif bib_year and ver_year and year_diff == 1:
+        if status == "PASS":
+            status = "WARN"
+        issues.append(f"year ±1 (bib={bib_year} vs verified={ver_year})")
+
+    if not bib_doi and best["doi"]:
+        if status == "PASS":
+            status = "WARN"
+        issues.append(f"add DOI: {best['doi']}")
+
+    if bib_doi and best["doi"] and bib_doi != best["doi"]:
+        status = "MISMATCH"
+        issues.append(f"DOI mismatch (bib={bib_doi} vs verified={best['doi']})")
+
+    return {
+        "key": key,
+        "status": status,
+        "lookup": lookup_mode,
+        "bib_year": bib_year,
+        "verified_year": ver_year,
+        "title_sim": sim,
+        "author_match": author_ok,
+        "verified_doi": best["doi"],
+        "verified_title": best["title"],
+        "verified_venue": " ".join(p for p in (best["venue"], best["volume"], best["pages"]) if p),
+        "sources": best["sources"],
+        "notes": issues if issues else ["OK"],
+    }
+
+
+def format_bib_report(bib_path: Path, results: list[dict[str, Any]]) -> str:
+    counts = {"PASS": 0, "WARN": 0, "MISMATCH": 0, "NOT_FOUND": 0}
+    for r in results:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    lines = [
+        f"# BibTeX Verification Report: `{bib_path.name}`",
+        "",
+        f"- Total entries: **{len(results)}** | PASS=**{counts['PASS']}** | WARN=**{counts['WARN']}** | MISMATCH=**{counts['MISMATCH']}** | NOT_FOUND=**{counts['NOT_FOUND']}**",
+        "",
+        "| Key | Status | Sources | Year (bib→ver) | Sim | Notes |",
+        "|---|---|---|---|---:|---|",
+    ]
+    for r in results:
+        yr = f"{r['bib_year'] or '?'}→{r['verified_year'] or '?'}"
+        srcs = ",".join(r["sources"]) or "-"
+        note = "; ".join(r["notes"]).replace("|", "\\|")
+        lines.append(f"| `{r['key']}` | **{r['status']}** | {srcs} | {yr} | {r['title_sim']:.2f} | {note} |")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+    ap = argparse.ArgumentParser(
+        description="Multi-source academic prior-art search & DOI verifier (OpenAlex, Crossref, arXiv, NASA ADS)."
+    )
+    ap.add_argument("--source", choices=["openalex", "crossref", "arxiv", "ads", "all"], default=None,
+                    help="Target backend (default: openalex; use 'all' for federated search + dedup).")
+    ap.add_argument("--filter", dest="oa_filter", help="OpenAlex filter expression, e.g. title_and_abstract.search:...")
+    ap.add_argument("--search", help="Keyword or boolean search query across selected source(s).")
+    ap.add_argument("--doi", help="Exact DOI to inspect/verify (merges Crossref + OpenAlex + ADS by default).")
+    ap.add_argument("--arxiv-id", help="Exact arXiv ID lookup, e.g. 2401.12345.")
+    ap.add_argument("--verify-bib", type=Path, help="Batch-verify every entry in a .bib file against Crossref/OpenAlex/ADS/arXiv.")
+    ap.add_argument("--bib-report", type=Path, help="Optional output path to save the Markdown BibTeX verification report.")
+    ap.add_argument("--year-from", type=int, default=None, help="Minimum publication year filter (YYYY).")
+    ap.add_argument("--n", type=int, default=8, help="Max results per source (default 8).")
+    ap.add_argument("--max-abst", type=int, default=450, help="Max abstract characters per item (default 450).")
+    ap.add_argument("--ads-token", default=None, help="NASA ADS API token (else ADS_API_KEY / NASA_ADS_TOKEN / config file).")
+    ap.add_argument("--timeout", type=int, default=20, help="HTTP timeout in seconds (default 20).")
+    ap.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output.")
+    args = ap.parse_args()
+
+    ads_token = resolve_ads_token(args.ads_token)
+    notes: list[str] = []
+    totals: dict[str, int | None] = {}
+    all_records: list[dict[str, Any]] = []
+
+    # 0. Batch BibTeX verification
+    if args.verify_bib:
+        if not args.verify_bib.is_file():
+            print(f"BibTeX file not found: {args.verify_bib}", file=sys.stderr)
+            return 2
+        entries = parse_bibtex(args.verify_bib.read_text(encoding="utf-8", errors="replace"))
+        if not entries:
+            print(f"No BibTeX entries parsed from {args.verify_bib}", file=sys.stderr)
+            return 2
+        if not ads_token:
+            print(f"[ads] skipped during bib verification ({ADS_TOKEN_HELP})", file=sys.stderr)
+        results: list[dict[str, Any]] = []
+        for idx, ent in enumerate(entries):
+            if idx > 0:
+                time.sleep(0.15)
+            results.append(verify_bib_entry(ent, ads_token=ads_token, timeout=args.timeout))
+        md_report = format_bib_report(args.verify_bib, results)
+        if args.bib_report:
+            args.bib_report.parent.mkdir(parents=True, exist_ok=True)
+            args.bib_report.write_text(md_report + "\n", encoding="utf-8")
+        if args.as_json:
+            print(json.dumps({"file": str(args.verify_bib), "results": results}, ensure_ascii=False, indent=2))
+        else:
+            print(md_report)
+        has_bad = any(r["status"] in ("MISMATCH", "NOT_FOUND") for r in results)
+        return 1 if has_bad else 0
+
+    # 1. Exact arXiv ID lookup
+    if args.arxiv_id:
+        try:
+            all_records = arxiv_lookup(args.arxiv_id, timeout=args.timeout)
+        except Exception as exc:
+            print(f"[arxiv] error: {exc}", file=sys.stderr)
+            return 1
+        out_max = max(args.max_abst, 2000)
+        if args.as_json:
+            print(json.dumps({"results": all_records}, ensure_ascii=False, indent=2))
+        else:
+            for r in all_records:
+                print(format_record(r, out_max))
+        return 0
+
+    # 2. Exact DOI lookup / cross-source verification
+    if args.doi:
+        src = args.source or "all"
+        if src == "ads" and not ads_token:
+            print(f"[ads] token missing: {ADS_TOKEN_HELP}", file=sys.stderr)
+            return 2
+        if src in ("crossref", "all"):
+            try:
+                all_records.append(crossref_doi(args.doi, timeout=args.timeout))
+            except Exception as exc:
+                notes.append(f"[crossref] error: {exc}")
+        if src in ("openalex", "all"):
+            try:
+                all_records.append(openalex_doi(args.doi, timeout=args.timeout))
+            except Exception as exc:
+                notes.append(f"[openalex] error: {exc}")
+        if src in ("ads", "all"):
+            if ads_token:
+                try:
+                    rec = ads_doi(args.doi, token=ads_token, timeout=args.timeout)
+                    if rec:
+                        all_records.append(rec)
+                except Exception as exc:
+                    notes.append(f"[ads] error: {exc}")
+            elif src == "all":
+                notes.append(f"[ads] skipped ({ADS_TOKEN_HELP})")
+
+        merged = merge_records(all_records)
+        if not merged:
+            for note in notes:
+                print(note, file=sys.stderr)
+            return 1
+        out_max = max(args.max_abst, 2000)
+        if args.as_json:
+            print(json.dumps({"notes": notes, "results": merged}, ensure_ascii=False, indent=2))
+        else:
+            for note in notes:
+                print(note, file=sys.stderr)
+            for r in merged:
+                print(format_record(r, out_max))
+        return 0
+
+    # 3. Search mode
+    if not args.oa_filter and not args.search:
+        ap.print_help(sys.stderr)
+        return 2
+
+    src = args.source or "openalex"
+    if src == "ads" and not ads_token:
+        print(f"[ads] token missing: {ADS_TOKEN_HELP}", file=sys.stderr)
+        return 2
+
+    # OpenAlex
+    if src in ("openalex", "all"):
+        try:
+            tot, recs = openalex_search(
+                oa_filter=args.oa_filter,
+                query=args.search,
+                n=args.n,
+                year_from=args.year_from,
+                timeout=args.timeout,
+            )
+            totals["openalex"] = tot
+            all_records.extend(recs)
+        except Exception as exc:
+            notes.append(f"[openalex] error: {exc}")
+
+    # For Crossref / arXiv / ADS, require --search (or extract rough keywords from --filter if absent)
+    text_query = args.search
+    if not text_query and args.oa_filter and src != "openalex":
+        m = re.search(r"search:([^,]+)", args.oa_filter)
+        text_query = m.group(1).strip() if m else args.oa_filter
+
+    if src in ("crossref", "all") and text_query:
+        try:
+            tot, recs = crossref_search(
+                query=text_query,
+                n=args.n,
+                year_from=args.year_from,
+                timeout=args.timeout,
+            )
+            totals["crossref"] = tot
+            all_records.extend(recs)
+        except Exception as exc:
+            notes.append(f"[crossref] error: {exc}")
+
+    if src in ("arxiv", "all") and text_query:
+        try:
+            tot, recs = arxiv_search(
+                query=text_query,
+                n=args.n,
+                year_from=args.year_from,
+                timeout=args.timeout,
+            )
+            totals["arxiv"] = tot
+            all_records.extend(recs)
+        except Exception as exc:
+            notes.append(f"[arxiv] error: {exc}")
+
+    if src in ("ads", "all") and text_query:
+        if ads_token:
+            try:
+                tot, recs = ads_search(
+                    query=text_query,
+                    token=ads_token,
+                    n=args.n,
+                    year_from=args.year_from,
+                    timeout=args.timeout,
+                )
+                totals["ads"] = tot
+                all_records.extend(recs)
+            except Exception as exc:
+                notes.append(f"[ads] error: {exc}")
+        elif src == "all":
+            notes.append(f"[ads] skipped ({ADS_TOKEN_HELP})")
+
+    merged = merge_records(all_records) if src == "all" else all_records
+
+    if args.as_json:
+        print(json.dumps({"totals": totals, "notes": notes, "results": merged}, ensure_ascii=False, indent=2))
+        return 0
+
+    summary_parts = [f"{k}={v}" for k, v in totals.items() if v is not None]
+    if summary_parts:
+        print("totals: " + ", ".join(summary_parts))
+    for note in notes:
+        print(note, file=sys.stderr)
+    for r in merged:
+        print(format_record(r, args.max_abst))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

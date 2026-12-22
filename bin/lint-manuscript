@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Unified manuscript lint entrypoint backed by sci-writing-craft (prose_audit + Vale + ChkTeX + placeholder gate).
+if [[ $# -lt 1 ]]; then
+  echo "Usage: lint-manuscript <draft.md|tex|txt> [extra args for sci-writing-craft lint_manuscript.py]" >&2
+  exit 2
+fi
+exec python3 /home/estel/src/sci-writing-craft/scripts/lint_manuscript.py "$@"

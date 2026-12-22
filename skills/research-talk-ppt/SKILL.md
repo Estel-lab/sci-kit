@@ -1,0 +1,160 @@
+---
+name: research-talk-ppt
+description: >-
+  Plan, structure, and audit academic and scientific presentation decks
+  (conference talks, lab/group meetings, journal clubs, thesis/proposal
+  defenses, and cross-disciplinary research seminars). Enforces action titles
+  and the Ghost-Deck logic test, fidelity-first anti-fabrication gates,
+  original-paper red-box evidence cropping, low-density exhibit discipline,
+  hidden backup slides, source-traced speaker notes, and clean handoff to
+  `ppt-master` (rendering/OMML), `pptx` (QA/surgical edits), and
+  `origin-ppt-ole` (live OriginPro OLE). Use when building or
+  critiquing any research talk or paper-to-slides presentation.
+---
+
+# Research Talk PPT
+
+Academic presentation **architecture, fidelity, and handoff layer**. This skill
+controls *what goes on every slide, why it is there, and how evidence is
+verified* — then delegates visual layout/rendering to `ppt-master` (or light
+edits/QA to `pptx`) rather than duplicating rendering rules.
+
+## Boundary With Companion Skills
+
+| Layer | Owning Skill | Role |
+| :--- | :--- | :--- |
+| **Scientific argument & terminology** | `physics-paper-craft` | Causal Results logic, intuition-first concepts, physics-native terms, zero coinages, criterion-based conclusions |
+| **Talk architecture & evidence gate** | **`research-talk-ppt` (this skill)** | Talk pacing, action titles, Ghost-Deck test, PDF red-box evidence crops, low-density exhibit layout, hidden backup slides, traceable speaker notes |
+| **Visual authoring & native OMML** | `ppt-master` | Native DrawingML layout, clean SVG-to-PPTX compilation, native editable Office Math (LaTeX/`mhchem`), themes, animations |
+| **Low-level inspect / surgical edit** | `pptx` | Text extraction, OOXML patching, schema `validate.py`, post-edit visual QA |
+| **Figure palette & live Origin OLE** | `paper-figure-style` / `origin-publication-figures` / `origin-ppt-ole` | Publication figure restyling, `.opju` rebuild, live double-clickable `Origin95.Graph` OLE embedding |
+| **Chinese template shell** | `/gorden-ppt-skill` (manual only) | Filling 21 built-in Chinese decks or an institution's fixed `.pptx` template without touching layout |
+
+---
+
+## Step 1 — Classify the Talk & Audience
+
+Before writing any slide content, select a concrete preset from
+[`references/scene-presets.md`](references/scene-presets.md) (`storyline-publishability`,
+`cross-disciplinary`, `outline-and-ole-pack`, `lab-meeting`, `journal-club`, or
+`conference-defense`) and consult [`references/talk-patterns.md`](references/talk-patterns.md)
+for archetype details. Identify two axes:
+
+1. **Talk Type**:
+   - **Conference Talk** (5–15 min, ~1 slide/min, razor-sharp spine)
+   - **Lab / Group Meeting** (15–30 min, decision/progress-driven, fast iteration)
+   - **Journal Club** (15–25 min, critical reading: problem → method → decisive figure → limits)
+   - **Thesis / Proposal Defense** (30–45 min, full framing + prior-art contrast + milestones)
+2. **Audience Calibration**:
+   - **Domain specialists**: standard field notation, fast entry to open physical question, denser quantitative exhibits allowed.
+   - **Cross-disciplinary / undergraduate / broad physics audience** (dual-layer progressive mode):
+     - Build intuition with **pure physical schematics** (energy bands, distributions, limiting cases) — never forced everyday-life analogies.
+     - Use **plain-Chinese physical main labels with concise parenthetical symbols** (e.g., `超额噪声因子 (F)`), keeping native PowerPoint superscripts/subscripts or native OMML equations.
+     - Introduce a mechanism visually first, then anchor the exact quantitative law.
+
+---
+
+## Step 2 — Gather Verified Assets (Fidelity-First Gate)
+
+Never fabricate a number, citation, error bar, or curve. Collect and verify all
+slide evidence before authoring:
+
+1. **Original quantitative figures only**: Locate the exact 600 DPI PNG, vector
+   PDF/SVG, or `.opju` source figure. Never ask an image generator to redraw
+   quantitative axes, data points, or experimental curves.
+2. **Literature red-box evidence crops** (to prove prior art or novelty): Crop
+   authentic excerpts/figures from source PDFs at 300 DPI with crisp red
+   highlight boxes using the bundled script:
+   ```bash
+   python3 ~/.agents/skills/research-talk-ppt/scripts/crop_pdf_evidence.py \
+       --pdf paper.pdf --page 3 --crop 0.08,0.12,0.92,0.55 \
+       --red-box 0.12,0.28,0.88,0.46 --label "Author et al., APL 2024" \
+       -o assets/prior_art_p3.png
+   ```
+   (Inspect rendered page images when quoting equations from external PDFs so
+   Symbol-font glyphs such as $\gamma$ are never misread.)
+3. **OriginPro OLE slots**: If specific figures will later be replaced with
+   live double-clickable `Origin95.Graph` OLE objects, insert the exact matched
+   600 DPI PNG as a geometry placeholder and list its slide index + target
+   `.opju` graph name in `ole_slots.json` for post-processing.
+
+---
+
+## Step 3 — Draft the Talk Blueprint & Run the Ghost-Deck Test
+
+Produce a compact `talk_blueprint.md` covering every main slide and backup
+slide:
+
+1. **One Slide, One Claim (Golden Rule #1 — 一页一事 / 一页一结论)**:
+   - Every slide proves **one** falsifiable claim or performs **one** job. If a
+     slide carries two independent takeaways (e.g., fabrication setup + high-field
+     anomaly), **split it into two slides immediately** rather than cramming.
+   - Multi-tile evidence (e.g., a 4–5 paper red-box evidence wall or comparison
+     table) is valid **only when every tile converges on the single claim stated
+     in that slide's title**. (`outline-and-ole-pack` and `BACKUP SLIDE` may hold
+     denser reference metadata, still strictly 1 figure or 1 Q&A topic per slide.)
+2. **Action Titles (mandatory on every content slide)**:
+   - State the physical takeaway, causal exclusion, or decision — never a bare
+     topic label (`结果`, `Method`, `Performance`).
+   - *Weak*: `Gain Distribution Results`
+   - *Strong*: `Uniform-Field Control Rules Out Local Threshold Drift as the Cause of Low F`
+3. **Ghost-Deck Logic Test (blocking gate)**:
+   - Read **only** the ordered list of main-slide titles from Slide 1 to the
+     final takeaway slide, hiding all body text and figures.
+   - If a listener cannot reconstruct the full logical arc (Motivation → Gap →
+     Decisive Test → Mechanism → Criterion), rewrite the titles before
+     rendering a single slide.
+4. **Low-Density Exhibit Discipline (anti-marketing layout)**:
+   - **One primary exhibit per results slide** (figure, comparison matrix, or
+     cropped literature evidence), annotated directly with the key takeaway.
+   - Keep visible text to **3–4 short lines** (prompts for spoken delivery, not
+     paragraphs); strip decorative marketing icons, generic badges, and
+     repeated bottom summary banners.
+   - Offload secondary ablations, bulky algebraic expansions, and full
+     parameter tables to **Hidden Backup Slides** (`Backup 1..K`) after the
+     closing slide.
+5. **Traceable Speaker Notes**:
+   - Every visible number, threshold, or cited claim on a slide must list its
+     exact provenance in that slide's Speaker Notes (e.g., `Source: Fig. 3b,
+     results/summary.csv; Ref: Smith et al., IEEE TED 2023`).
+6. **Criterion-Based Closing Slide**:
+   - End on a substantive **Key Takeaways / Physical Criteria** slide (stays on
+     screen during Q&A), never an empty `Thank You` slide.
+
+---
+
+## Step 4 — Render via `ppt-master` & Verify
+
+Hand `talk_blueprint.md` (following the standardized handoff template in
+[`references/scene-presets.md`](references/scene-presets.md)) + verified
+`assets/` to `ppt-master`:
+
+- **Default route**: `ppt-master` **Guided Mode** (preserving the web style/constraint
+  confirmation UI — do not skip confirmation even when the user names a rough
+  style); switch to **Quick Mode** only for fast lab meetings or when the user
+  explicitly requests skip-confirmation.
+- **Explicit constraints to pass into `ppt-master`**:
+  - Inherit the paper's locked color palette (`origin_arch_a`,
+    `lab_classic_quartet`, or target paper palette) on a clean `#FFFFFF` canvas;
+    mark `BACKUP SLIDE`s with an amber/ochre accent header.
+  - Use **native editable Office Math (OMML)** for all equations and native
+    PowerPoint superscripts/subscripts for inline symbols (`F`, `M`, `γ₂`,
+    `10¹⁶ cm⁻³`).
+  - Place supplied quantitative figures and red-box literature crops verbatim
+    (aspect-ratio locked, zero generative redrawing); for paywalled papers
+    without local PDFs, use an honest official-abstract quote card with DOI.
+  - Mark backup slides clearly at the end of the deck (set PowerPoint slide
+    `show="0"` via `pptx` post-pass if hidden backup slides are requested).
+  - Populate every slide's Speaker Notes from the blueprint's provenance block.
+- **Post-render completion check**:
+  1. Ghost-Deck title sequence intact and free of topic-only titles.
+  2. PDF/PNG geometric visual QA passed (zero text overlap, clipping, or margin
+     violations).
+  3. Every quantitative figure matches its verified source asset with zero
+     AI-redrawn curves.
+  4. All formulas/subscripts render cleanly as native editable PowerPoint
+     math/text.
+  5. Speaker notes trace every on-slide number and citation; backup slides sit
+     after the closing takeaway slide.
+  6. If `ole_slots.json` is present, note the exact handoff command for
+     `origin-ppt-ole`.
