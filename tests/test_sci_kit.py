@@ -369,18 +369,19 @@ class TestPanDocxPipeline(unittest.TestCase):
             self.assertEqual(rep_tex["counts"]["FAIL"], 0, rep_tex["findings"])
             self.assertGreaterEqual(rep_tex["stats"]["omml_equations"], 2)
 
-    def test_typst_ucas_template_compiles(self) -> None:
+    def test_typst_templates_compile(self) -> None:
         import shutil
 
         typst_bin = shutil.which("typst") or str(Path.home() / ".local/bin/typst")
         if not Path(typst_bin).is_file():
             self.skipTest("typst not installed")
-        tmpl = REPO_ROOT / "templates/ucas_note.typ"
         with tempfile.TemporaryDirectory() as td:
-            out_pdf = Path(td) / "ucas_note.pdf"
-            res = subprocess.run([typst_bin, "compile", str(tmpl), str(out_pdf)], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, f"typst compile failed:\n{res.stdout}\n{res.stderr}")
-            self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 2000)
+            for rel in ("templates/ucas_note.typ", "templates/touying_talk.typ"):
+                tmpl = REPO_ROOT / rel
+                out_pdf = Path(td) / (tmpl.stem + ".pdf")
+                res = subprocess.run([typst_bin, "compile", str(tmpl), str(out_pdf)], capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f"typst compile {rel} failed:\n{res.stdout}\n{res.stderr}")
+                self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 2000)
 
 
 if __name__ == "__main__":

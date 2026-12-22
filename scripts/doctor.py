@@ -153,7 +153,7 @@ def main() -> int:
         ("pan-docx --help", ["bash", str(REPO_ROOT / "bin/pan-docx"), "--help"]),
         ("build_reference_docx.py --help", ["python3", str(REPO_ROOT / "scripts/build_reference_docx.py"), "--help"]),
     ]
-    for tmpl in ("templates/ucas_reference.docx", "templates/academic_reference.docx", "templates/ucas_article.tex", "templates/ucas_note.typ"):
+    for tmpl in ("templates/ucas_reference.docx", "templates/academic_reference.docx", "templates/ucas_article.tex", "templates/ucas_note.typ", "templates/touying_talk.typ"):
         tp = REPO_ROOT / tmpl
         doc.check(tp.is_file() and tp.stat().st_size > 500, f"Document template {tmpl}")
     for label, cmd in smoke_cmds:

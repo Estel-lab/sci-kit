@@ -16,7 +16,7 @@ academic skill or CLI without memorizing individual names.
 | **Physics argument & 5 red-line gate** | `physics-paper-craft` (`/sci-kit:physics-paper-craft`) | Causal Results, intuition-first concepts, zero coinages/non-physics terms, zero figure-number redundancy, 50-point pre-delivery scorecard |
 | **Paper figures (Architecture → Palette HTML → Sync)** | `paper-figure-style` (`/sci-kit:paper-figure-style`) | Round-1 grayscale architecture HTML → Round-2 palette HTML (`default_palettes.json`) → `audit_figure_layout.py` → 600 DPI export & manuscript color sync |
 | **Live OriginPro OLE in PowerPoint** | `origin-ppt-ole` (`/sci-kit:origin-ppt-ole`) | Windows COM batch `Origin95.Graph` OLE embedding + ZIP ProgID check + 3-way QA |
-| **Research talk architecture & presets** | `research-talk-ppt` (`/sci-kit:research-talk-ppt`) | One Slide One Claim, Ghost-Deck test, 6 talk presets (`scene-presets.md`), `crop_pdf_evidence.py` 300 DPI red-box crops → handoff to `ppt-master` |
+| **Research talk architecture & dual render** | `research-talk-ppt` (`/sci-kit:research-talk-ppt`) | One Slide One Claim, Ghost-Deck test, 6 talk presets (`scene-presets.md`), `crop_pdf_evidence.py` → **Fast draft / PDF talk** via `Typst + Touying` (`templates/touying_talk.typ`, optional Tylina polish), or **Final editable `.pptx`** via `ppt-master` + `audit_pptx_deck.py` |
 
 ## Local Deterministic CLIs (`~/src/sci-kit/bin/` → `~/.local/bin/`)
 
