@@ -346,11 +346,16 @@ class TestPanDocxPipeline(unittest.TestCase):
             md_in = d / "note.md"
             md_out = d / "note.docx"
             md_in.write_text(md_sample, encoding="utf-8")
-            r_md = subprocess.run(["bash", str(pan_docx), str(md_in), str(md_out)], capture_output=True, text=True)
-            self.assertEqual(r_md.returncode, 0, f"pan-docx .md failed:\n{r_md.stdout}\n{r_md.stderr}")
-            rep_md = auditor.audit_docx(md_out)
-            self.assertEqual(rep_md["counts"]["FAIL"], 0, rep_md["findings"])
-            self.assertGreaterEqual(rep_md["stats"]["omml_equations"], 2)
+            for preset in ("ucas", "compact"):
+                md_out = d / f"note_{preset}.docx"
+                r_md = subprocess.run(
+                    ["bash", str(pan_docx), str(md_in), str(md_out), "--preset", preset],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(r_md.returncode, 0, f"pan-docx .md ({preset}) failed:\n{r_md.stdout}\n{r_md.stderr}")
+                rep_md = auditor.audit_docx(md_out)
+                self.assertEqual(rep_md["counts"]["FAIL"], 0, rep_md["findings"])
+                self.assertGreaterEqual(rep_md["stats"]["omml_equations"], 2)
 
             tex_in = d / "paper.tex"
             tex_out = d / "paper.docx"

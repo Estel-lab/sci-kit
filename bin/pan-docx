@@ -3,7 +3,8 @@ set -euo pipefail
 # Single-source dual-output academic document pipeline (.tex / .md -> native OMML .docx + PDF + QA).
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-DEFAULT_REF="$SCRIPT_DIR/templates/academic_reference.docx"
+UCAS_REF="$SCRIPT_DIR/templates/ucas_reference.docx"
+COMPACT_REF="$SCRIPT_DIR/templates/academic_reference.docx"
 AUDIT_BIN="$SCRIPT_DIR/bin/audit-docx-omml"
 WORD2PDF_BIN="$SCRIPT_DIR/bin/word2pdf"
 
@@ -12,18 +13,22 @@ usage() {
 Usage:
   pan-docx <input.tex|input.md> [output.docx] [options]
 
-Single-source dual-output academic workflow:
-  - .tex (papers / SM): Pandoc -> native OMML .docx (--reference-doc); --pdf compiles .tex via latexmk.
-  - .md  (notes / outlines): Pandoc -> native OMML .docx (--reference-doc); --pdf exports PDF via word2pdf (or --xelatex).
+Single-source dual-output academic workflow (never PDF -> DOCX):
+  - .tex (papers / SM): Pandoc -> native OMML .docx (--preset/--ref); --pdf compiles .tex via
+                        WSL latexmk or automatic fallback to Windows TeX Live latexmk.exe.
+  - .md  (notes / outlines): Pandoc -> native OMML .docx (--preset/--ref); --pdf exports PDF
+                        via word2pdf (real Microsoft Word COM) or --xelatex.
   - Always strips ZIP dir entries and runs audit-docx-omml unless --no-audit is passed.
 
 Options:
-  --ref <template.docx>   Pandoc reference docx (default: sci-kit templates/academic_reference.docx)
+  --preset <ucas|compact> Style template preset (default: ucas = UCAS 2022 宋体小四/黑体标题/无封面;
+                          compact = modern compact technical note)
+  --ref <template.docx>   Custom Pandoc reference docx (overrides --preset)
   --bib <file.bib>        BibTeX file (enables --citeproc)
   --csl <file.csl>        CSL citation style file
-  --pdf                   Also produce PDF (.tex via latexmk; .md via word2pdf unless --xelatex)
-  --xelatex               Use xelatex engine for --pdf (latexmk -xelatex or pandoc --pdf-engine=xelatex)
-  --pdflatex              Use pdflatex engine for .tex --pdf (latexmk -pdf)
+  --pdf                   Also produce PDF (.tex via latexmk/Win TeX Live; .md via word2pdf)
+  --xelatex               Use xelatex engine for --pdf
+  --pdflatex              Use pdflatex engine for .tex --pdf
   --qa-pages <dir>        Render real Word PDF + PNG pages via word2pdf --pages for visual QA
   --dpi <N>               PNG resolution for --qa-pages (default: 130)
   --no-audit              Skip audit-docx-omml mechanical pre-flight check
@@ -31,7 +36,41 @@ Options:
 EOF
 }
 
-REF_DOC="$DEFAULT_REF"
+resolve_win_latexmk() {
+  if [[ -n "${WIN_LATEXMK:-}" && -x "${WIN_LATEXMK}" ]]; then
+    printf '%s\n' "${WIN_LATEXMK}"
+    return 0
+  fi
+  local cand=""
+  shopt -s nullglob
+  for c in /mnt/c/texlive/*/bin/windows/latexmk.exe; do
+    [[ -x "$c" ]] && cand="$c"
+  done
+  shopt -u nullglob
+  [[ -n "$cand" ]] && { printf '%s\n' "$cand"; return 0; }
+  return 1
+}
+
+resolve_win_python() {
+  if [[ -n "${WIN_PYTHON:-}" && -x "${WIN_PYTHON}" ]]; then
+    printf '%s\n' "${WIN_PYTHON}"
+    return 0
+  fi
+  local cand
+  shopt -s nullglob
+  for cand in /mnt/c/Users/*/miniconda3/python.exe /mnt/c/Users/*/anaconda3/python.exe; do
+    if [[ -x "$cand" ]]; then
+      shopt -u nullglob
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  shopt -u nullglob
+  return 1
+}
+
+PRESET="ucas"
+REF_DOC=""
 BIB_FILE=""
 CSL_FILE=""
 DO_PDF=0
@@ -46,6 +85,11 @@ while [[ $# -gt 0 ]]; do
     -h|--help)
       usage
       exit 0
+      ;;
+    --preset)
+      [[ $# -ge 2 ]] || { echo "pan-docx: --preset requires ucas or compact" >&2; exit 2; }
+      PRESET="$2"
+      shift 2
       ;;
     --ref)
       [[ $# -ge 2 ]] || { echo "pan-docx: --ref requires a path" >&2; exit 2; }
@@ -105,6 +149,14 @@ if [[ ${#POSITIONAL[@]} -lt 1 || ${#POSITIONAL[@]} -gt 2 ]]; then
   exit 2
 fi
 
+if [[ -z "$REF_DOC" ]]; then
+  case "$PRESET" in
+    ucas) REF_DOC="$UCAS_REF" ;;
+    compact) REF_DOC="$COMPACT_REF" ;;
+    *) echo "pan-docx: unknown --preset '$PRESET' (expected ucas or compact)" >&2; exit 2 ;;
+  esac
+fi
+
 if ! command -v pandoc >/dev/null 2>&1; then
   echo "pan-docx: pandoc not found on PATH" >&2
   exit 1
@@ -158,7 +210,7 @@ if command -v zip >/dev/null 2>&1; then
   zip -d "$OUT_DOCX" '*/' >/dev/null 2>&1 || true
 fi
 
-echo "[pan-docx] Built $OUT_DOCX ($(stat -c%s "$OUT_DOCX") bytes)"
+echo "[pan-docx] Built $OUT_DOCX ($(stat -c%s "$OUT_DOCX") bytes, preset=$PRESET)"
 
 if [[ $NO_AUDIT -eq 0 && -x "$AUDIT_BIN" ]]; then
   "$AUDIT_BIN" "$OUT_DOCX"
@@ -167,15 +219,56 @@ fi
 OUT_PDF="${OUT_DOCX%.*}.pdf"
 if [[ $DO_PDF -eq 1 ]]; then
   if [[ $IS_TEX -eq 1 ]]; then
-    if ! command -v latexmk >/dev/null 2>&1; then
-      echo "pan-docx: latexmk not installed for .tex -> PDF compilation (install texlive-xetex latexmk, or run word2pdf on $OUT_DOCX)" >&2
-      exit 1
-    fi
     engine_flag="-xelatex"
     [[ "$PDF_ENGINE" == "pdflatex" ]] && engine_flag="-pdf"
     in_dir=$(dirname "$IN_ABS")
     out_dir=$(dirname "$OUT_PDF")
-    (cd "$in_dir" && latexmk "$engine_flag" -interaction=nonstopmode -outdir="$out_dir" "$IN_ABS")
+    if command -v latexmk >/dev/null 2>&1; then
+      (cd "$in_dir" && latexmk "$engine_flag" -interaction=nonstopmode -outdir="$out_dir" "$IN_ABS")
+    elif WIN_LMK="$(resolve_win_latexmk || true)" && [[ -n "$WIN_LMK" ]]; then
+      WIN_PY="$(resolve_win_python || true)"
+      if [[ -z "$WIN_PY" ]]; then
+        echo "pan-docx: found $WIN_LMK but Windows Python not found for local temp staging" >&2
+        exit 1
+      fi
+      in_win=$(wslpath -w "$IN_ABS")
+      out_win=$(wslpath -w "$OUT_PDF")
+      lmk_win=$(wslpath -w "$WIN_LMK")
+      PY_TEX=$(cat <<'PYEOF'
+import os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+lmk_exe, engine_flag, src_tex, dst_pdf = sys.argv[1:5]
+src_p = Path(src_tex)
+dst_p = Path(dst_pdf)
+tex_bin = str(Path(lmk_exe).parent)
+env = os.environ.copy()
+env["PATH"] = tex_bin + os.pathsep + env.get("PATH", "")
+
+with tempfile.TemporaryDirectory() as td:
+    work = Path(td) / "src"
+    # Copy sibling .tex/.bib/.bst/.cls/.sty/.png/.pdf/.eps assets to local Windows disk (avoids UNC issues)
+    work.mkdir()
+    exts = {".tex", ".bib", ".bst", ".cls", ".sty", ".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"}
+    for item in src_p.parent.iterdir():
+        if item.is_file() and item.suffix.lower() in exts and item.resolve() != dst_p.resolve():
+            shutil.copy2(item, work / item.name)
+    cmd = [lmk_exe, engine_flag, "-interaction=nonstopmode", "-file-line-error", src_p.name]
+    res = subprocess.run(cmd, cwd=str(work), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    built = work / (src_p.stem + ".pdf")
+    if res.returncode != 0 or not built.is_file():
+        sys.stderr.write(res.stdout[-2500:] + "\n" + res.stderr[-1500:] + "\n")
+        sys.exit(res.returncode or 1)
+    dst_p.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(built, dst_p)
+    print(f"[pan-docx] Built {dst_p.name} via Windows TeX Live ({dst_p.stat().st_size:,} bytes)")
+PYEOF
+      )
+      "$WIN_PY" -c "$PY_TEX" "$lmk_win" "$engine_flag" "$in_win" "$out_win" </dev/null
+    else
+      echo "pan-docx: neither WSL latexmk nor Windows TeX Live latexmk.exe found (install texlive-xetex latexmk or run word2pdf on $OUT_DOCX)" >&2
+      exit 1
+    fi
   else
     if [[ "$PDF_ENGINE" == "xelatex" ]]; then
       pandoc "$IN_ABS" -f "$FROM_FMT" --pdf-engine=xelatex -o "$OUT_PDF"

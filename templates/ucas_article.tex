@@ -1,0 +1,82 @@
+% Cover-free UCAS 2022 (校发学位字〔2022〕40号) LaTeX article template for Chinese/bilingual
+% technical derivations, reports, and thesis chapters without cover/frontmatter.
+% Compile with XeLaTeX: latexmk -xelatex <file.tex> (or Windows TeX Live latexmk.exe).
+\documentclass[UTF8,a4paper,zihao=-4]{ctexart}
+
+% Exact UCAS 2022 page geometry: A4, top/bottom 2.54 cm, left/right 3.17 cm
+\usepackage[a4paper,top=2.54cm,bottom=2.54cm,left=3.17cm,right=3.17cm,headheight=14pt,headsep=17.5pt,footskip=1.04cm]{geometry}
+
+% Core math, tables, graphics, and typography
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{fancyhdr}
+
+% Fonts & line spacing (Times New Roman + SimSun / SimHei; ~1.25x Word visual line spacing)
+\setmainfont{Times New Roman}
+\linespread{1.35}\selectfont
+
+% Section hierarchy matching UCAS 2022 (no cover):
+%   section    -> 四号(14pt) 黑体加粗 居中, 段前24pt 段后18pt
+%   subsection -> 小四(12pt) 黑体 左对齐, 段前24pt 段后6pt
+%   subsubsection -> 小四(12pt) 黑体 左对齐, 段前12pt 段后6pt
+\ctexset{
+  section = {
+    format = \linespread{1.0}\zihao{4}\bfseries\heiti\centering,
+    beforeskip = 24pt,
+    afterskip = 18pt,
+  },
+  subsection = {
+    format = \linespread{1.0}\zihao{-4}\heiti\raggedright,
+    beforeskip = 24pt,
+    afterskip = 6pt,
+  },
+  subsubsection = {
+    format = \linespread{1.0}\zihao{-4}\heiti\raggedright,
+    beforeskip = 12pt,
+    afterskip = 6pt,
+  },
+}
+
+% Figure & table captions: 五号(10.5pt) 宋体加粗 居中
+\captionsetup{font={small,bf},justification=centering,labelsep=quad}
+
+% Plain centered Arabic page number in footer (小五 9pt)
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[C]{\zihao{-5}\thepage}
+
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue}
+
+\begin{document}
+
+% Replace with your document title & sections (no cover page)
+\begin{center}
+  {\zihao{3}\bfseries\heiti 文档标题（无封面 UCAS 2022 规范）}
+\end{center}
+\vspace{6pt}
+
+\section{引言}
+正文采用宋体小四号（12\,pt）、西文 Times New Roman、两端对齐、首行缩进 2 字符。
+
+\subsection{核心公式示例}
+\begin{equation}
+  G(k) = (I - Q(k))^{-1} R(k), \qquad K(k) = 2 G(k).
+\end{equation}
+
+\begin{table}[htbp]
+  \centering
+  \caption{标准三线表示例}
+  \begin{tabular}{lcc}
+    \toprule
+    项目 & 指标 & 结果 \\
+    \midrule
+    示例 A & 误差 & $1.0 \times 10^{-15}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\end{document}

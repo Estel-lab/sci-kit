@@ -153,8 +153,9 @@ def main() -> int:
         ("pan-docx --help", ["bash", str(REPO_ROOT / "bin/pan-docx"), "--help"]),
         ("build_reference_docx.py --help", ["python3", str(REPO_ROOT / "scripts/build_reference_docx.py"), "--help"]),
     ]
-    ref_docx = REPO_ROOT / "templates/academic_reference.docx"
-    doc.check(ref_docx.is_file() and ref_docx.stat().st_size > 2000, "Pandoc reference template", str(ref_docx.relative_to(REPO_ROOT)))
+    for tmpl in ("templates/ucas_reference.docx", "templates/academic_reference.docx", "templates/ucas_article.tex"):
+        tp = REPO_ROOT / tmpl
+        doc.check(tp.is_file() and tp.stat().st_size > 500, f"Document template {tmpl}")
     for label, cmd in smoke_cmds:
         try:
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
@@ -204,7 +205,9 @@ def main() -> int:
     doc.check(not missing_mods, f"WSL Python packages ({len(wsl_mods) - len(missing_mods)}/{len(wsl_mods)})", ", ".join(missing_mods) if missing_mods else "all installed")
     doc.check(shutil.which("vale") is not None, "Vale linter binary", shutil.which("vale") or "not on PATH", warn_only=True)
     doc.check(shutil.which("pandoc") is not None, "Pandoc binary (native OMML)", shutil.which("pandoc") or "not on PATH", warn_only=True)
-    doc.check(shutil.which("latexmk") is not None, "latexmk binary (.tex -> PDF)", shutil.which("latexmk") or "not installed (optional)", warn_only=True)
+    win_lmk = sorted(Path("/").glob("mnt/c/texlive/*/bin/windows/latexmk.exe"))
+    lmk_info = shutil.which("latexmk") or (str(win_lmk[-1]) if win_lmk else "not installed (optional)")
+    doc.check(shutil.which("latexmk") is not None or bool(win_lmk), "latexmk (.tex -> PDF via WSL or Win TeX Live)", lmk_info, warn_only=True)
 
     # 8. NASA ADS token & permissions
     ads_file = HOME / ".config/oa-prior-art/ads_token"

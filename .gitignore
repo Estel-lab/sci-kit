@@ -3,3 +3,5 @@ __pycache__/
 .backups/
 .DS_Store
 *.bak
+~$*
+templates/论文撰写规范/
