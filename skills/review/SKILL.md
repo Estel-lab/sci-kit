@@ -1,10 +1,10 @@
 ---
 name: review
-description: Run multi-perspective independent manuscript peer review (Mechanical Pre-Flight -> Cross-Section Consistency -> Physics Referee + Devil's Advocate -> optional codex-critic cross-model review & AI disclosure check).
+description: Run multi-perspective independent manuscript peer review (Mechanical Pre-Flight -> Cross-Section Consistency -> Physics Referee + Devil's Advocate -> mandatory codex-critic evidence check in agy & AI disclosure check).
 disable-model-invocation: true
 ---
 
-# `/sci-kit:review` — Independent Multi-Perspective Manuscript Review
+# `/science-pub:review` — Independent Multi-Perspective Manuscript Review
 
 Conduct a rigorous, non-rubber-stamp pre-submission review of `$ARGUMENTS`. Do not edit the manuscript during review unless explicitly asked.
 
@@ -37,9 +37,18 @@ Produce two clearly separated reviews:
 
 Classify every issue as **Major (blocking)**, **Minor (clarification/polish)**, or **Positive (verified strength)** with exact section/equation/figure anchors.
 
-## Step 4 — Optional Creator ≠ Critic Cross-Model Check
+## Step 4 — Mandatory Creator ≠ Critic Cross-Model Check (`codex-critic`, agy-only)
 
-When the user wants a genuinely independent second model (or before major submission), invoke the `codex-critic` skill (`~/.gemini/config/skills/codex-critic/SKILL.md`) to independently review the manuscript and critique the referee findings.
+When running in Antigravity (`agy`) — never recursively inside Codex (`CODEX_THREAD_ID` / `CRITIC_RUNNING` must be unset) — invoke `codex-critic` (`~/.gemini/config/skills/codex-critic/SKILL.md`) in `evidence` mode before final pre-submission handoff, passing exact absolute paths (including `.gitignore`d `results/` files so Codex reads directly by path):
+
+```bash
+bash "$HOME/.gemini/config/skills/codex-critic/scripts/review.sh" evidence <<'BRIEF'
+<Target venue and exact absolute paths to manuscript, refs.bib, frozen data manifests/CSVs, and Steps 1–3 findings>
+Independently verify numeric/data grounding, scope boundaries, citations, scan for non-academic colloquial/marketing wording or overclaimed causality, and critique any missed major referee objections.
+BRIEF
+```
+
+Report the Codex report path and original verdict (`通过 / 需修改 / 阻断 / 证据不足`) verbatim to the user, explain adopt/rebut per finding with evidence, and never fabricate Codex conclusions if the call fails.
 
 ## Step 5 — Journal AI Disclosure Reminder
 

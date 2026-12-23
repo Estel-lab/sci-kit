@@ -2,6 +2,6 @@
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-echo "[pre-commit] Running sci-kit repo-only doctor & unit tests..."
+echo "[pre-commit] Running science-pub repo-only doctor & unit tests..."
 python3 "$REPO_ROOT/scripts/doctor.py" --repo-only
 python3 -m unittest discover -s "$REPO_ROOT/tests" -p 'test_*.py'

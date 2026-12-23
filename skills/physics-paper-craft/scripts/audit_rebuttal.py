@@ -49,6 +49,23 @@ LOCATOR_TOKEN_RE = re.compile(
     r"(?:\\label\{([^}]+)\}|\\ref\{([^}]+)\}|\\eqref\{([^}]+)\}|\b(?:Fig(?:ure)?\.?\s*(\d+)|Table\s*(\d+)|Section\s*(\d+(?:\.\d+)*)))",
     re.I,
 )
+TONE_RULES_PATH = Path(__file__).resolve().parents[3] / "references" / "academic_tone_rules.json"
+
+
+def _load_shared_tone_rules() -> list[dict[str, Any]]:
+    if not TONE_RULES_PATH.is_file():
+        return []
+    data = json.loads(TONE_RULES_PATH.read_text(encoding="utf-8"))
+    out: list[dict[str, Any]] = []
+    for fam in data.get("families", []):
+        flags = re.I if fam.get("case_insensitive") else 0
+        out.append({
+            "id": fam["id"],
+            "label": fam.get("label", fam["id"]),
+            "regex": re.compile(fam["pattern"], flags),
+            "suggestion": fam.get("suggestion", ""),
+        })
+    return out
 
 
 def parse_review_comments_to_rows(text: str) -> list[dict[str, str]]:
@@ -172,6 +189,7 @@ def audit_rebuttal(
             })
 
     # Placeholders & tone checks on response letter
+    tone_rules = _load_shared_tone_rules()
     for ln, line in enumerate(resp_text.splitlines(), start=1):
         m_ph = PLACEHOLDER_RE.search(line)
         if m_ph:
@@ -191,6 +209,15 @@ def audit_rebuttal(
                     "location": f"{response_path.name}:{ln}",
                     "match": m_tone.group(0),
                     "message": f"Defensive/dismissive phrasing '{m_tone.group(0)}'. {hint}",
+                })
+        for fam in tone_rules:
+            for tm in fam["regex"].finditer(line):
+                findings.append({
+                    "severity": "WARN",
+                    "rule": "REBUTTAL-NON-ACADEMIC-TONE",
+                    "location": f"{response_path.name}:{ln}",
+                    "match": tm.group(0),
+                    "message": f"[{fam['label']}] Non-academic term '{tm.group(0)}'. {fam['suggestion']}",
                 })
 
     # Optional manuscript locator verification

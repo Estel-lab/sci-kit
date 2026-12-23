@@ -1,0 +1,72 @@
+{
+  "version": "1.1.0",
+  "description": "Single-source-of-truth bilingual academic tone regex rule families shared by lint-talk-typ, audit_physics_prose.py, audit_rebuttal.py, and synced to Vale PhysicsTerminologyZH.yml via scripts/sync_tone_to_vale.py.",
+  "families": [
+    {
+      "id": "business-slang",
+      "lang": "zh",
+      "label": "商业/互联网黑话",
+      "severity": "FAIL",
+      "pattern": "(?:痛点|抓手|赋能|赛道|护城河|天花板|地板|底板|性价比|平替|大本营|降维打击|兜底|打法|拉满|对齐颗粒度|倒逼)",
+      "suggestion": "改用克制学术/物理表述（如“应用瓶颈 / 低噪声极限 / 强备选期刊 / 领域核心期刊 / 稳健路径”）"
+    },
+    {
+      "id": "hype-marketing",
+      "lang": "zh",
+      "label": "中文营销/夸大修辞",
+      "severity": "FAIL",
+      "pattern": "(?:硬创新|硬对比|硬核|硬伤|重磅|颠覆性|颠覆|革命性|史上最|首个真正|碾压|吊打|秒杀|一锤定音|实锤|稳赢|王炸|彻底(?:解决|打破|推翻|消除|封堵|抹平))",
+      "suggestion": "以定量区间和实证对比替代夸大修辞（如“核心物理增量 / 横向对比 / 在测试区间内抑制至 0”）"
+    },
+    {
+      "id": "adversarial-tone",
+      "lang": "zh",
+      "label": "对抗/情绪批评",
+      "severity": "FAIL",
+      "pattern": "(?:惨败|盲点|二阶盲视|盲视|失忆|捣乱|挑刺|反打|虚高|发难|严重滞后|打脸|漏洞百出|推翻(?:共识|预期|直觉|结论)?)",
+      "suggestion": "改用中性增量式物理语调（如“现有模型尚未量化 / 超出二阶分辨边界 / 与高斯预期不符”）"
+    },
+    {
+      "id": "colloquial-metaphor",
+      "lang": "zh",
+      "label": "口语/拟人隐喻",
+      "severity": "FAIL",
+      "pattern": "(?:剧透|喂养|手拍|拍板|收口口径|抹平|硬塞|踩坑|避坑|躺赢|搬砖|扎堆|封堵审稿漏洞)",
+      "suggestion": "改用克制学术书面语（如“保持命题独立 / 维持右尾 / 基于可复现数据 / 排除几何混淆”）"
+    },
+    {
+      "id": "zh-cliche-coinage",
+      "lang": "zh",
+      "label": "中文生造词/非物理套话",
+      "severity": "FAIL",
+      "pattern": "(?:受限轻尾|重尾级联|级联锁定|传统接收机|常规接收机|开辟了?新途径|奠定了坚实基础|提供前所未有|具有重要理论和实际意义)",
+      "suggestion": "改为直白的物理/统计本位表述（吸收自 PhysicsTerminologyZH.yml）"
+    },
+    {
+      "id": "engineering-leak",
+      "lang": "code",
+      "label": "内部工程代号泄露",
+      "severity": "FAIL",
+      "pattern": "\\b(?:Policy\\s+A\\d+|DBL_TRUE_MIN)\\b",
+      "suggestion": "移除内部工程或调参代号，改写为物理条件定义"
+    },
+    {
+      "id": "en-hype",
+      "lang": "en",
+      "label": "English Hype / AI Cliché",
+      "severity": "FAIL",
+      "case_insensitive": true,
+      "pattern": "\\b(?:unprecedented|ground-?breaking|cutting-edge|revolutionary|paradigm[- ]shift(?:ing)?|first-ever|game-chang(?:er|ing)|breakthrough|for the first time|to the best of our knowledge|opens(?: up)? new avenues|paves the way for|delve into|traditional receiver|conventional receiver|supervision paradox|cascade-locking)\\b",
+      "suggestion": "Let the quantitative result carry the weight; replace hype/cliché with literal physics wording (Journals/Hype.yml & prl-paper-style)."
+    },
+    {
+      "id": "en-novel-watch",
+      "lang": "en",
+      "label": "English 'novel' Watch",
+      "severity": "WARN",
+      "case_insensitive": true,
+      "pattern": "\\bnovel\\b",
+      "suggestion": "Let the result carry the weight; cut 'novel' unless quoting an external paper title verbatim (Journals/Hype.yml & academic-humanizer)."
+    }
+  ]
+}

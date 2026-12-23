@@ -19,9 +19,14 @@
      rule because all items converge on **one** unifying claim; archival
      `outline-and-ole-pack` and `BACKUP SLIDE` stay strictly 1 figure or 1 Q&A
      topic per slide.
+   - **Deterministic + Independent Gates**: `lint-talk-typ --strict --forbid-preset prl-physics`
+     automatically flags multi-table slides (`TYP-MULTI-TABLE`), semicolon dual-claim
+     titles (`TYP-COMPOUND-TITLE`), and adversarial/engineering phrasing; in `agy`,
+     run `codex-critic` at Milestone 1 (`plan` before coding slides) and Milestone 2
+     (`evidence` before final handoff).
 1. **Route Selection & Geometry Audit Gate**:
    - **Default (Route A)**: render fast drafts, lab meetings, journal clubs, and
-     PDF-only talks with `Typst + Touying` (`~/src/sci-kit/templates/touying_talk.typ`,
+     PDF-only talks with `Typst + Touying` (`~/src/science-pub/templates/touying_talk.typ`,
      optional `/seaslides-typst-slides-skill`, `/typst-science`, `/tylina`).
    - **Route B (`/ppt-master`, explicit `.pptx` / Origin OLE only)**: use
      **Guided Mode** whenever visual direction, palette, or outline matters —
@@ -36,9 +41,12 @@
      slide theme (e.g., `origin_arch_a`: `#606060 / #1B83FE / #FB4E48 / #8B46C8`,
      `lab_classic_quartet`: `#262626 / #386CB0 / #C83232 / #2D8A68`, or the
      target paper's locked PRL palette).
-   - White clean canvas (`#FFFFFF`), thin top accent bar (`0.08"`), subtle neutral
-     cards (`#F6F8FC`), zero decorative marketing fluff, distinct amber/ochre
-     accent bar for `BACKUP SLIDE`.
+   - Pure white interior canvas (`#FFFFFF`) on the **logo-free `themes.stargazer`
+     (HKUST-GZ / University Beamer)** academic frame (`~/src/science-pub/templates/touying_talk.typ`,
+     with native regular+bold CJK font stack): zero rounded SaaS cards, zero colored
+     left-border stripes, zero image outer boxes, zero pill badges, `0.6 pt` hairline
+     rules, Booktabs three-line tables, single primary accent + ink restraint, and
+     appendix-frozen `BACKUP SLIDE`s.
 3. **Native Math & Subscripts (Zero ASCII Leakage)**:
    - Use `ppt-master` native editable Office Math (OMML) for displayed equations
      and native PowerPoint superscripts/subscripts (`Hg₀.₇Cd₀.₃Te`, `γ₂`,

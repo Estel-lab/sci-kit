@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate sci-kit's canonical Pandoc academic reference templates:
+"""Generate science-pub's canonical Pandoc academic reference templates:
   - templates/ucas_reference.docx     (UCAS 2022 thesis typography, NO cover page)
   - templates/academic_reference.docx (Compact modern technical-note preset)
 

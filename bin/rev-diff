@@ -5,7 +5,7 @@ Subcommands:
   1. `rev-diff docx-comments <annotated.docx> -o <rr_tracker.csv>`
      Pure-stdlib OOXML extractor reading `word/comments.xml` + anchored passages
      from `word/document.xml`, exporting directly into the CSV tracker schema
-     consumed by `audit_rebuttal.py` (`/sci-kit:rebuttal`).
+     consumed by `audit_rebuttal.py` (`/science-pub:rebuttal`).
 
   2. `rev-diff tex <old.tex> <new.tex> -o <diff.tex> [--pdf]`
      Wraps `latexdiff` to generate red/blue tracked-changes LaTeX diff (and

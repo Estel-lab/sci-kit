@@ -1,10 +1,10 @@
 {
-  "name": "sci-kit",
+  "name": "science-pub",
   "version": "1.0.0",
   "description": "Personal academic research skill bundle for physics/semiconductor writing, two-round HTML figure design & layout QA, live OriginPro OLE embedding, research-talk PPT architecture, and 4-source prior-art/BibTeX verification.",
   "author": "Estel",
   "skills": [
-    "./skills/sci-kit",
+    "./skills/science-pub",
     "./skills/physics-paper-craft",
     "./skills/paper-figure-style",
     "./skills/origin-ppt-ole",

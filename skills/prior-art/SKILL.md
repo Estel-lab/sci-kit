@@ -4,7 +4,7 @@ description: Run 4-source prior-art search (OpenAlex/Crossref/arXiv/NASA ADS), D
 disable-model-invocation: true
 ---
 
-# `/sci-kit:prior-art` — Prior-Art Search, BibTeX Integrity, 3W Scan & L3 Claim Check
+# `/science-pub:prior-art` — Prior-Art Search, BibTeX Integrity, 3W Scan & L3 Claim Check
 
 Use the local zero-dependency CLI `oa-prior-art` (`~/.local/bin/oa-prior-art`) to handle `$ARGUMENTS`. Never fabricate citations, DOIs, authors, or publication years.
 

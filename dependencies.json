@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "External and companion skills referenced by sci-kit without copying their source code so upstream updates remain intact.",
+  "description": "External and companion skills referenced by science-pub without copying their source code so upstream updates remain intact.",
   "companion_repos": [
     {
       "name": "sci-writing-craft",

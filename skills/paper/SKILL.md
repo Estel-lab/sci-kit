@@ -4,7 +4,7 @@ description: Draft, structure, or audit physics/semiconductor manuscripts via ph
 disable-model-invocation: true
 ---
 
-# `/sci-kit:paper` — Physics Manuscript Craft & Audit
+# `/science-pub:paper` — Physics Manuscript Craft & Audit
 
 Load and strictly follow [`skills/physics-paper-craft/SKILL.md`](../physics-paper-craft/SKILL.md) (also linked at `~/.agents/skills/physics-paper-craft/SKILL.md`) to handle the user's request (`$ARGUMENTS`).
 
@@ -17,4 +17,4 @@ Load and strictly follow [`skills/physics-paper-craft/SKILL.md`](../physics-pape
    python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft>
    ```
    and optionally `lint-manuscript <draft>` for Vale/ChkTeX/placeholder checks.
-4. Close with the 50-point pre-delivery scorecard when delivering a draft or revision; hand off to `sci-writing-craft` for IMRaD/rebuttal playbooks or `academic-humanizer` for final English voice polish only if requested.
+4. Close with the 50-point pre-delivery scorecard when delivering a draft or revision; in `agy`, run `codex-critic plan` before locking an outline/argument spine and route complete pre-submission drafts to `/science-pub:review` (`codex-critic evidence`). Hand off to `sci-writing-craft` for IMRaD/rebuttal playbooks or `academic-humanizer` for final English voice polish only if requested.

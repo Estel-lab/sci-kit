@@ -1,6 +1,6 @@
 @NOTES.md
 
-# `sci-kit` Repo Conventions
+# `science-pub` Repo Conventions
 
 - External or companion skills belong in `dependencies.json`; keep `skills/` limited to skills owned by this repository.
 - Run `bash scripts/link_local.sh` after adding or renaming any owned skill or `bin/` CLI (also wires `.githooks/pre-commit`).

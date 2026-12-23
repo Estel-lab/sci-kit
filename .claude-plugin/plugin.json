@@ -1,12 +1,12 @@
 {
-  "name": "sci-kit",
+  "name": "science-pub",
   "version": "1.0.0",
-  "description": "Personal academic research skill bundle (Claude Code namespace: /sci-kit:<skill>) covering physics paper craft, two-round HTML figure architecture/palette styling, live OriginPro OLE embedding, research-talk PPT presets, and a unified router skill.",
+  "description": "Personal academic research skill bundle (Claude Code namespace: /science-pub:<skill>) covering physics paper craft, two-round HTML figure architecture/palette styling, live OriginPro OLE embedding, research-talk PPT presets, and a unified router skill.",
   "author": {
     "name": "Estel"
   },
   "skills": [
-    "./skills/sci-kit",
+    "./skills/science-pub",
     "./skills/physics-paper-craft",
     "./skills/paper-figure-style",
     "./skills/origin-ppt-ole",

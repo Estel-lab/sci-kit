@@ -53,6 +53,25 @@ CLICHE_PATTERNS = [
 ]
 
 DECIMAL_RE = re.compile(r"(?<![A-Za-z0-9_.])\d+\.\d+(?![A-Za-z0-9_.])")
+TONE_RULES_PATH = Path(__file__).resolve().parents[3] / "references" / "academic_tone_rules.json"
+
+
+def _load_shared_tone_rules() -> list[dict[str, Any]]:
+    if not TONE_RULES_PATH.is_file():
+        return []
+    data = json.loads(TONE_RULES_PATH.read_text(encoding="utf-8"))
+    out: list[dict[str, Any]] = []
+    for fam in data.get("families", []):
+        flags = re.I if fam.get("case_insensitive") else 0
+        sev = "WARN" if fam.get("severity", "FAIL").upper() == "WARN" else "ERROR"
+        out.append({
+            "id": fam["id"],
+            "label": fam.get("label", fam["id"]),
+            "severity": sev,
+            "regex": re.compile(fam["pattern"], flags),
+            "suggestion": fam.get("suggestion", ""),
+        })
+    return out
 
 # Three-condition uncited empirical assertion patterns (opt-in via --check-uncited)
 UNCITED_EMPIRICAL_RE = re.compile(
@@ -149,7 +168,8 @@ def audit_prose(
         if t:
             banned.append((t, "Custom banned coinage / non-physics term."))
 
-    # Line-level checks for banned terms and clichés
+    # Line-level checks for banned terms, shared academic tone families, and clichés
+    tone_rules = _load_shared_tone_rules()
     in_fence = False
     for ln, raw in enumerate(text.splitlines(), start=1):
         st = raw.strip()
@@ -159,14 +179,29 @@ def audit_prose(
         if in_fence or st.startswith("%"):
             continue
         low = st.lower()
+        seen_terms: set[str] = set()
         for term, hint in banned:
             if term.lower() in low:
+                seen_terms.add(term.lower())
                 findings.append({
                     "line": ln,
                     "severity": "ERROR",
                     "rule": "BANNED-COINAGE-OR-JARGON",
                     "match": term,
                     "message": f"Forbidden coinage/non-physics term '{term}'. {hint}",
+                })
+        for fam in tone_rules:
+            for tm in fam["regex"].finditer(st):
+                tok = tm.group(0)
+                if tok.lower() in seen_terms:
+                    continue
+                seen_terms.add(tok.lower())
+                findings.append({
+                    "line": ln,
+                    "severity": fam["severity"],
+                    "rule": "NON-ACADEMIC-TONE",
+                    "match": tok,
+                    "message": f"[{fam['label']}] Non-academic/colloquial term '{tok}'. {fam['suggestion']}",
                 })
         for pat, hint in CLICHE_PATTERNS:
             for m in pat.finditer(st):
