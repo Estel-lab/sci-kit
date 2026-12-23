@@ -4,7 +4,7 @@ description: Run unified static QA across manuscripts (.md/.tex), submission pac
 disable-model-invocation: true
 ---
 
-# `/sci-kit:lint` — Unified Academic Artifact Linter
+# `/science-pub:lint` — Unified Academic Artifact Linter
 
 Run the matching deterministic auditors for the target file(s) in `$ARGUMENTS`:
 
@@ -30,6 +30,11 @@ Run the matching deterministic auditors for the target file(s) in `$ARGUMENTS`:
   ```bash
   audit-docx-omml <file>
   ```
+- **Post-render PDF / figure / OLE visual QA (`.pdf`, `.png`)**:
+  ```bash
+  audit-visual <file...> --profile <slide|doc|figure|ole> [--sheet --out-dir qa/] [--ref ...]
+  ```
+  Tier-1 (`<0.5 s` script-only, zero LLM vision) by default; pass `--sheet` at final delivery for `.qa_cache/` incremental diff + contact sheet (`flash` subagent for `slide`/`doc`, `inherit` for `figure`/`ole`).
 - **PowerPoint decks (`.pptx`)**:
   ```bash
   python3 ~/.agents/skills/research-talk-ppt/scripts/audit_pptx_deck.py <file>

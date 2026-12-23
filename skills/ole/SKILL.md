@@ -4,7 +4,7 @@ description: Batch-embed live double-clickable OriginPro (Origin95.Graph) OLE ob
 disable-model-invocation: true
 ---
 
-# `/sci-kit:ole` — Live OriginPro OLE Embedding for PowerPoint
+# `/science-pub:ole` — Live OriginPro OLE Embedding for PowerPoint
 
 Load and strictly follow [`skills/origin-ppt-ole/SKILL.md`](../origin-ppt-ole/SKILL.md) (also linked at `~/.agents/skills/origin-ppt-ole/SKILL.md`) to handle the user's request (`$ARGUMENTS`).
 
@@ -16,7 +16,8 @@ Load and strictly follow [`skills/origin-ppt-ole/SKILL.md`](../origin-ppt-ole/SK
    python3 ~/.agents/skills/origin-ppt-ole/scripts/embed_origin_ole.py --validate-only --config <ole_embed_jobs.json>
    ```
 3. Run live Windows COM embedding via `winpy` (stages `.opju`/`.pptx` to Windows Temp, launches OriginPro before PowerPoint, polls clipboard, handles `win -d` recovery).
-4. Audit the resulting `.pptx` for intact `Origin95.Graph` ProgIDs and complete 3-way visual QA:
+4. Audit the resulting `.pptx` for intact `Origin95.Graph` ProgIDs and run scripted OLE visual triage (`audit-visual --profile ole --sheet` + 1 `inherit` read-only subagent sweep):
    ```bash
    python3 ~/.agents/skills/origin-ppt-ole/scripts/embed_origin_ole.py --audit-pptx <deck.pptx>
+   python3 ~/.agents/skills/origin-ppt-ole/scripts/embed_origin_ole.py --audit-qa-dir <qa_dir> [--ref <ref_pngs>]
    ```

@@ -1,6 +1,6 @@
 <div align="center">
 
-# `sci-kit`
+# `science-pub`
 
 **端到端科研论文 Agent Skill 合集与确定性脚本工具箱**
 
@@ -16,11 +16,11 @@
 
 ---
 
-`sci-kit` 是一套面向**物理、半导体器件、光学与计算科研工作流**的双端兼容 Agent Skill 插件与确定性脚本工具集。核心理念是把论文写作红线、科研图排版与配色决策、PPT 叙事与几何质检、以及 BibTeX 引文防幻觉检验固化为可执行脚本与门禁，而不是只靠大模型临场记忆。
+`science-pub` 是一套面向**物理、半导体器件、光学与计算科研工作流**的双端兼容 Agent Skill 插件与确定性脚本工具集。核心理念是把论文写作红线、科研图排版与配色决策、PPT 叙事与几何质检、以及 BibTeX 引文防幻觉检验固化为可执行脚本与门禁，而不是只靠大模型临场记忆。
 
 ## 核心设计理念
 
-- **双端原生插件架构**：同时提供 `plugin.json`（**Antigravity** 原生插件）与 `.claude-plugin/plugin.json`（**Claude Code** 原生命名空间 `/sci-kit:<skill>`），并同步建立 `~/.agents/skills/` 软链接兼容 **Codex / Pi**。
+- **双端原生插件架构**：同时提供 `plugin.json`（**Antigravity** 原生插件）与 `.claude-plugin/plugin.json`（**Claude Code** 原生命名空间 `/science-pub:<skill>`），并同步建立 `~/.agents/skills/` 软链接兼容 **Codex / Pi**。
 - **引用而非拷贝第三方 Skill**：所有外部与伴生技能统一登记在 [`dependencies.json`](dependencies.json) 中，绝不复制上游源码，确保 `npx skills` / `git pull` 持续干净升级；低频专用技能全部设置 `disable-model-invocation: true`，实现零常驻上下文负载。
 - **确定性脚本兜底（Program First）**：图表字体越界/重叠、物理禁词与“报流水账式看图说话”、PPT 退化标题与纯 ASCII 数学公式、Origin OLE ProgID 完整性、以及 `.bib` 假文献，全部先过本地确定性脚本检查。
 
@@ -30,17 +30,17 @@
 
 | 技能 | 调用方式（Antigravity / Claude Code） | 核心能力与内置脚本 |
 | :--- | :--- | :--- |
-| **`sci-kit`** | 手动（`/sci-kit`） | 零常驻负载的统一总路由入口，一眼检索并分发全部自有技能、本地 CLI 与外部伴生技能。 |
-| **`physics-paper-craft`** | 自动（`/sci-kit:physics-paper-craft`） | 物理/器件论文 5 条铁律（因果驱动 Results、先直觉后公式、零图号复读、文献核验、严禁自造词）+ 50 分交付自评门禁 + [`audit_physics_prose.py`](skills/physics-paper-craft/scripts/audit_physics_prose.py) 自动初筛脚本。 |
-| **`paper-figure-style`** | 自动（`/sci-kit:paper-figure-style`） | **两轮 HTML 对比漏斗**：**Round-1 灰度架构对比**（内置反单一折线门禁与 `D → T → R → M → B` 异构图型规范）→ **Round-2 配色对比**（自动预置 [`default_palettes.json`](skills/paper-figure-style/references/default_palettes.json) 常用方案 + 一键灰度打印预览）→ [`audit_figure_layout.py`](skills/paper-figure-style/scripts/audit_figure_layout.py) 对象级/栅格质检 → 600 DPI 导出与正文颜色词同步。内置 [`lab_house_c.mplstyle`](skills/paper-figure-style/references/lab_house_c.mplstyle)、[`extract_palette.py`](skills/paper-figure-style/scripts/extract_palette.py) 与 [`build_style_gallery.py`](skills/paper-figure-style/scripts/build_style_gallery.py)。 |
-| **`origin-ppt-ole`** | 自动（`/sci-kit:origin-ppt-ole`） | Windows COM 批量将 `.opju` 图形以**双击可编辑 `Origin95.Graph` 实时 OLE 对象**嵌入 `.pptx`（[`embed_origin_ole.py`](skills/origin-ppt-ole/scripts/embed_origin_ole.py)），内置 WSL→Windows Temp 暂存、剪贴板轮询、`win -d` 恢复、ZIP ProgID 核验与三向视觉 QA。 |
-| **`research-talk-ppt`** | 自动（`/sci-kit:research-talk-ppt`） | **一页一结论（One Slide, One Claim）** 与 Ghost-Deck 逻辑测试、6 套实战汇报场景预设（[`scene-presets.md`](skills/research-talk-ppt/references/scene-presets.md)）、300 DPI 原文红框裁图脚本（[`crop_pdf_evidence.py`](skills/research-talk-ppt/scripts/crop_pdf_evidence.py)）、自动化 `.pptx` 质检与备份页一键隐藏脚本（[`audit_pptx_deck.py`](skills/research-talk-ppt/scripts/audit_pptx_deck.py)），以及 `ppt-master` Guided Mode 无缝交接。 |
+| **`science-pub`** | 手动（`/science-pub`） | 零常驻负载的统一总路由入口，一眼检索并分发全部自有技能、本地 CLI 与外部伴生技能。 |
+| **`physics-paper-craft`** | 自动（`/science-pub:physics-paper-craft`） | 物理/器件论文 5 条铁律（因果驱动 Results、先直觉后公式、零图号复读、文献核验、严禁自造词）+ 50 分交付自评门禁 + [`audit_physics_prose.py`](skills/physics-paper-craft/scripts/audit_physics_prose.py) 自动初筛脚本。 |
+| **`paper-figure-style`** | 自动（`/science-pub:paper-figure-style`） | **两轮 HTML 对比漏斗**：**Round-1 灰度架构对比**（内置反单一折线门禁与 `D → T → R → M → B` 异构图型规范）→ **Round-2 配色对比**（自动预置 [`default_palettes.json`](skills/paper-figure-style/references/default_palettes.json) 常用方案 + 一键灰度打印预览）→ [`audit_figure_layout.py`](skills/paper-figure-style/scripts/audit_figure_layout.py) 对象级/栅格质检 → 600 DPI 导出与正文颜色词同步。内置 [`lab_house_c.mplstyle`](skills/paper-figure-style/references/lab_house_c.mplstyle)、[`extract_palette.py`](skills/paper-figure-style/scripts/extract_palette.py) 与 [`build_style_gallery.py`](skills/paper-figure-style/scripts/build_style_gallery.py)。 |
+| **`origin-ppt-ole`** | 自动（`/science-pub:origin-ppt-ole`） | Windows COM 批量将 `.opju` 图形以**双击可编辑 `Origin95.Graph` 实时 OLE 对象**嵌入 `.pptx`（[`embed_origin_ole.py`](skills/origin-ppt-ole/scripts/embed_origin_ole.py)），内置 WSL→Windows Temp 暂存、剪贴板轮询、`win -d` 恢复、ZIP ProgID 核验与三向视觉 QA。 |
+| **`research-talk-ppt`** | 自动（`/science-pub:research-talk-ppt`） | **一页一结论（One Slide, One Claim）** 与 Ghost-Deck 逻辑测试、6 套实战汇报场景预设（[`scene-presets.md`](skills/research-talk-ppt/references/scene-presets.md)）、300 DPI 原文红框裁图脚本（[`crop_pdf_evidence.py`](skills/research-talk-ppt/scripts/crop_pdf_evidence.py)）、自动化 `.pptx` 质检与备份页一键隐藏脚本（[`audit_pptx_deck.py`](skills/research-talk-ppt/scripts/audit_pptx_deck.py)），以及 `ppt-master` Guided Mode 无缝交接。 |
 
-### 插件命名空间子命令（`/sci-kit:<cmd>`，零常驻负载）
+### 插件命名空间子命令（`/science-pub:<cmd>`，零常驻负载）
 
-在 Antigravity CLI 或 Claude Code 中输入 `/sci-kit` 即可下拉补全 10 个插件专属短子命令（全部 `disable-model-invocation: true`，不软链至 `~/.agents/skills/` 以保留 `/sci-kit:` 命名空间）：
+在 Antigravity CLI 或 Claude Code 中输入 `/science-pub` 即可下拉补全 10 个插件专属短子命令（全部 `disable-model-invocation: true`，不软链至 `~/.agents/skills/` 以保留 `/science-pub:` 命名空间）：
 
-`/sci-kit:paper` · `/sci-kit:figure` · `/sci-kit:ole` · `/sci-kit:talk` · `/sci-kit:doc` · `/sci-kit:prior-art` · `/sci-kit:lint` · `/sci-kit:review` · `/sci-kit:rebuttal` · `/sci-kit:doctor`
+`/science-pub:paper` · `/science-pub:figure` · `/science-pub:ole` · `/science-pub:talk` · `/science-pub:doc` · `/science-pub:prior-art` · `/science-pub:lint` · `/science-pub:review` · `/science-pub:rebuttal` · `/science-pub:doctor`
 
 ---
 
@@ -88,7 +88,8 @@ audit-submission draft.md --bib refs.bib --json
 - **`sync-metrics`**（`metrics.json` → `metrics.tex` / `metrics.typ` + `--verify`）：把实验数据导出为只读 LaTeX/Typst 宏并反查过时手抄数字。
 - **`lint-talk-typ`**：`<0.1 s` Typst/Touying 幻灯片预检（拦截 Markdown `**粗体**`、数学内 `\ ` 误换行、裸 ASCII 下标、失效 `#image`、禁用词与 `--check-crops` 裁图边缘串色）。
 - **`rev-diff`**：纯标准库提取导师 Word 批注直接生成 `audit_rebuttal.py` 跟踪表（`rev-diff docx-comments reviewed.docx -o rr_tracker.csv`），并封装 `latexdiff` 一键生成红蓝修订对比（`rev-diff tex old.tex new.tex -o diff.tex --pdf`）。
-- **`pan-docx` / `audit-docx-omml` / `word2pdf`**：单源 `.tex`/`.md` 转原生 `STIX Two Math` OMML Word 文档、XML/OMML 预检与真 Word COM PDF 导出。
+- **`audit-visual`**：统一两档渲染后视觉 QA 门禁（`--profile slide|doc|figure|ole`，`PyMuPDF + PIL/numpy`）：草稿期 `<0.5 s` 纯脚本挡住缺字豆腐块、页面/边裁切、空白/OLE 占位图标、图像拉伸变形、严重文字重叠并标记疑似页（零 LLM 看图）；终稿期 `--sheet` 启用 `.qa_cache/` 增量哈希跳过并生成网格拼图供只读子代理快扫（幻灯片/Word 用 `flash`，投稿图/OLE 用 `inherit`）。
+- **`pan-docx` / `audit-docx-omml` / `word2pdf`**：单源 `.tex`/`.md` 转原生 `STIX Two Math` OMML Word 文档、草稿期 `<0.1 s` 零 Word COM 预检，以及终稿 `--qa-final` 单次真 Word 导出直连 `audit-visual` 拼图复核。
 
 ---
 
@@ -122,17 +123,17 @@ python3 skills/research-talk-ppt/scripts/crop_pdf_evidence.py paper.pdf \
 ### 1. 克隆并建立本地链接（Linux / WSL / macOS）
 
 ```bash
-git clone https://github.com/Estel-lab/sci-kit.git ~/src/sci-kit
-cd ~/src/sci-kit
+git clone https://github.com/Estel-lab/science-pub.git ~/src/science-pub
+cd ~/src/science-pub
 bash scripts/link_local.sh
 ```
 
 `link_local.sh` 会自动完成：
-1. 挂载 Antigravity 插件：`~/.gemini/config/plugins/sci-kit`。
+1. 挂载 Antigravity 插件：`~/.gemini/config/plugins/science-pub`。
 2. 将 5 个自有技能软链至 `~/.agents/skills/`（Codex / Claude Code / Pi / Antigravity 共享）。
 3. 将 `bin/oa-prior-art` 和 `bin/lint-manuscript` 软链至 `~/.local/bin/`。
 
-在 **Claude Code** 中可直接加载本仓库作为插件（自动识别 `.claude-plugin/plugin.json` 并启用 `/sci-kit:<skill>` 命名空间）。
+在 **Claude Code** 中可直接加载本仓库作为插件（自动识别 `.claude-plugin/plugin.json` 并启用 `/science-pub:<skill>` 命名空间）。
 
 ### 2. 可选 Python 科学绘图与 PPT 依赖
 
@@ -157,7 +158,7 @@ python3 scripts/doctor.py --check-win
 
 ## 引用的外部与伴生技能
 
-`sci-kit` 通过 [`dependencies.json`](dependencies.json) 与以下外部技能协同工作（不拷贝第三方源码）：
+`science-pub` 通过 [`dependencies.json`](dependencies.json) 与以下外部技能协同工作（不拷贝第三方源码）：
 
 - **伴生仓库**：[`Estel-lab/sci-writing-craft`](https://github.com/Estel-lab/sci-writing-craft) — IMRaD 写作蓝图、APS/LaTeX 静态检查、本地教材速查、投稿/审稿/返修手册。
 - **自动协同技能**：`pptx`、`origin-publication-figures`、`academic-humanizer`、`paper-fetch`、`docx`、`llm-wiki`。
@@ -168,9 +169,9 @@ python3 scripts/doctor.py --check-win
 ## 仓库目录结构
 
 ```text
-sci-kit/
+science-pub/
 ├── plugin.json                         # Antigravity 插件清单
-├── .claude-plugin/plugin.json          # Claude Code 插件清单 (/sci-kit:<skill>)
+├── .claude-plugin/plugin.json          # Claude Code 插件清单 (/science-pub:<skill>)
 ├── dependencies.json                   # 引用的外部/伴生技能清单
 ├── bin/
 │   ├── oa-prior-art                    # 四源先验文献检索 + BibTeX 导出与校验
@@ -192,7 +193,7 @@ sci-kit/
 │   ├── link_local.sh                   # 插件、~/.agents/skills 与 ~/.local/bin 链接脚本
 │   └── doctor.py                       # 全栈环境与脚本健康检查
 └── skills/
-    ├── sci-kit/                        # 手动总路由 (/sci-kit)
+    ├── science-pub/                        # 手动总路由 (/science-pub)
     ├── physics-paper-craft/            # 物理论文 5 条铁律 + 个人语感校准模板 + 初筛/返修审计
     ├── paper-figure-style/             # 两轮 HTML 漏斗、默认配色、mplstyle、布局/缺字形审计
     ├── origin-ppt-ole/                 # Windows COM 实时 Origin95.Graph OLE 嵌入器

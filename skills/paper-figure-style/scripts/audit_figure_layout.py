@@ -334,7 +334,7 @@ def run_script_with_gate(
     venue: str = "default",
     min_font_pt: float | None = None,
     allow_titles: bool = False,
-    fail_on_font_warning: bool = False,
+    fail_on_font_warning: bool = True,
 ) -> list[dict[str, Any]]:
     """Execute a Matplotlib script under Agg and audit every Figure passed to savefig()."""
     import matplotlib
@@ -403,10 +403,13 @@ def main() -> int:
     ap.add_argument("--venue", default="default", choices=sorted(VENUE_MIN_FONT.keys()), help="Venue font floor preset.")
     ap.add_argument("--min-font-pt", type=float, default=None, help="Explicit font floor in pt (overrides --venue).")
     ap.add_argument("--allow-titles", action="store_true", help="Do not warn on ax.set_title().")
-    ap.add_argument("--fail-on-font-warning", action="store_true", help="Treat Matplotlib `Glyph ... missing from font` warnings during --run-script as FAIL.")
+    ap.add_argument("--fail-on-font-warning", action="store_true", default=True, help="Treat Matplotlib `Glyph ... missing from font` warnings during --run-script as FAIL (default: on).")
+    ap.add_argument("--allow-font-warning", action="store_true", help="Opt out of failing on Matplotlib missing-glyph warnings.")
     ap.add_argument("--expected-dpi", type=int, default=600, help="Expected minimum PNG DPI (default: 600).")
     ap.add_argument("--min-width-mm", type=float, default=75.0, help="Expected min PNG physical width in mm.")
     ap.add_argument("--max-width-mm", type=float, default=195.0, help="Expected max PNG physical width in mm.")
+    ap.add_argument("--sheet", type=Path, default=None, metavar="OUT_DIR", help="Tier-2 final QA: also run bin/audit-visual --profile figure --sheet --out-dir OUT_DIR on --png files.")
+    ap.add_argument("--ref", type=Path, nargs="*", default=[], help="Optional reference PNG(s) passed to audit-visual when --sheet is set.")
     ap.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output.")
     args = ap.parse_args()
 
@@ -421,7 +424,7 @@ def main() -> int:
                 venue=args.venue,
                 min_font_pt=args.min_font_pt,
                 allow_titles=args.allow_titles,
-                fail_on_font_warning=args.fail_on_font_warning,
+                fail_on_font_warning=bool(args.fail_on_font_warning and not args.allow_font_warning),
             )
         )
     if args.png:
@@ -446,7 +449,20 @@ def main() -> int:
     else:
         print(format_reports(reports))
 
-    return 1 if any(r["verdict"] == "FAIL" for r in reports) else 0
+    visual_rc = 0
+    if args.sheet and args.png:
+        import subprocess
+
+        av_bin = Path(__file__).resolve().parents[3] / "bin" / "audit-visual"
+        if av_bin.is_file():
+            cmd = [str(av_bin), *[str(p) for p in args.png], "--profile", "figure", "--sheet", "--out-dir", str(args.sheet)]
+            if args.ref:
+                cmd.extend(["--ref", *[str(r) for r in args.ref]])
+            proc = subprocess.run(cmd)
+            if proc.returncode == 1:
+                visual_rc = 1
+
+    return 1 if (any(r["verdict"] == "FAIL" for r in reports) or visual_rc != 0) else 0
 
 
 if __name__ == "__main__":

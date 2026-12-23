@@ -46,7 +46,7 @@ argument craft (`prl-paper-style`), intuition-first formula decoding
 Before writing or restructuring a manuscript, outline, or rebuttal, give the user a concise **3–5 line execution roadmap**:
 1. **Route & format**: target venue constraints + single-source track (`.tex` + `pan-docx --pdf`, `.md` + `pan-docx --preset ucas`, or Typst note) and whether companion skills (`sci-writing-craft`, `/prl-paper-style`, `academic-humanizer`) will join.
 2. **Argument design**: core physics question, causal section flow, and what stays in main text vs. Supplemental Material / Appendices.
-3. **Gates & checkpoints**: which deterministic checks (`audit_physics_prose.py`, `oa-prior-art --verify-bib`, `audit-submission`, 50-point scorecard) will run and where user sign-off is needed.
+3. **Gates & checkpoints**: which deterministic checks (`audit_physics_prose.py`, `oa-prior-art --verify-bib`, `audit-submission`, 50-point scorecard), **Codex independent `plan` review** (before locking an outline/argument spine in `agy`), and `/science-pub:review` (`evidence` before submission) will run and where user sign-off is needed.
 
 ---
 
@@ -110,10 +110,7 @@ device physics paper).
 - **Rule (No Coinages)**: Never invent a catchy conceptual label unless it is
   an established term in the cited literature or a rigorously defined core
   construct of the paper.
-- **Rule (Physics-Native Words Only)**: Audit every technical noun in both
-  English and Chinese drafts—strip systems/engineering/marketing phrasing that
-  does not belong in physics literature and replace it with exact physical or
-  statistical wording.
+- **Rule (Physics-Native Words Only & Zero Informal Register Exemption)**: Audit every technical noun and modifier in both English and Chinese drafts—including **internal advisor outlines, group-meeting slides, and rebuttals** (no colloquial exemption for internal docs). Strip business slang, marketing hype, adversarial labels, and systems-engineering jargon (enforced mechanically by shared `~/src/science-pub/references/academic_tone_rules.json` across `audit_physics_prose.py`, `lint-talk-typ`, and `audit_rebuttal.py`).
 - **Fix**: Replace every coined or non-physics label with the literal
   physical/statistical statement (e.g., instead of "受限轻尾", write "远离均值的
   极端高倍增尾部被强烈压制，概率集中在均值两侧有限离散整数附近").
@@ -161,12 +158,14 @@ device physics paper).
 
 ## Pre-Delivery Audit Scorecard (Mandatory Gate)
 
-1. **Deterministic Mechanical Lint First** (for any `.md`/`.tex`/`.txt` draft; run both `lint-manuscript` and the physics red-line auditor; for Word `.docx` deliverables, also run `audit-docx-omml` and real-Word `word2pdf --pages` visual QA):
+1. **Deterministic Mechanical Lint First** (for any `.md`/`.tex`/`.txt` draft; run both `lint-manuscript` and the physics red-line auditor; for Word `.docx` deliverables, draft loops run ONLY `<0.1 s` `audit-docx-omml` with **zero Word COM** — run `--qa-final` single Word COM export + `audit-visual` contact sheet + **`flash` read-only subagent** sweep ONLY at final delivery):
    ```bash
    lint-manuscript <draft.md>
    python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft.md>
-   # For .tex/.md -> Word delivery (single-source, never PDF -> DOCX; auto STIX Two Math):
-   pan-docx <draft.tex|draft.md> --preset ucas --qa-pages <qa_dir>
+   # Draft build (fast, zero Word COM, auto STIX Two Math + audit-docx-omml):
+   pan-docx <draft.tex|draft.md> --preset ucas
+   # Tier-2 final delivery QA (single Word COM export -> 3x2 contact sheet + suspect crops):
+   pan-docx <draft.tex|draft.md> --preset ucas --qa-final <qa_dir>
    ```
 2. **Judgement Scorecard**: Score the draft on 5 dimensions (**1–10 each, total 50**):
 
@@ -180,3 +179,15 @@ device physics paper).
 
 **Revision Trigger**: If the total score is **< 40/50** OR any single dimension
 is **< 7/10**, revise the weak sections before presenting the draft to the user.
+
+3. **Codex Independent Stage Review (`codex-critic`, agy-only)**:
+   When running in Antigravity (`agy`) — never recursively inside Codex (`CODEX_THREAD_ID` / `CRITIC_RUNNING` unset) — invoke read-only Codex review at two agreed milestones (always pass exact absolute paths for `.gitignore`d directories like `results/`):
+   - **Outline / Argument Spine Lock (`plan`)**: Before drafting full prose or restructuring a manuscript, run:
+     ```bash
+     bash "$HOME/.gemini/config/skills/codex-critic/scripts/review.sh" plan <<'BRIEF'
+     <Target venue, core physics question, and exact absolute paths to outline + frozen data manifests>
+     Test causal logic, strongest competing physical explanation, missing counterfactual controls, scope boundaries, and scan for non-academic colloquial/marketing wording or overclaimed causality.
+     BRIEF
+     ```
+   - **Pre-Submission Full Draft (`evidence`)**: Before final submission, route through `/science-pub:review` (which executes mandatory `codex-critic evidence` across manuscript, frozen data, and citations).
+   - Report the Codex report path and original verdict (`通过 / 需修改 / 阻断 / 证据不足`) verbatim to the user, explain adopt/rebut per finding with evidence, and never fabricate Codex conclusions on failure.

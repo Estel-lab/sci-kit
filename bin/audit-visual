@@ -1,0 +1,1044 @@
+#!/usr/bin/env python3
+"""Unified deterministic post-render visual QA gate, incremental page-hash diff, and contact-sheet builder.
+
+Replaces repetitive manual/LLM page-by-page image inspection with <0.5 s PyMuPDF + PIL/numpy
+checks across all 4 science-pub visual pipelines:
+  - slide  : Typst/Touying & exported PPTX PDFs (clipping, text overlap, tofu, blank, distortion, density, small font)
+  - doc    : Word (word2pdf) & LaTeX/Typst PDFs (clipping, overlap, tofu, blank, distortion, low DPI, orphan tail page)
+  - figure : Exported 600 DPI PNG figures (blank, edge-clipping, low DPI/res, optional --ref pairwise diff)
+  - ole    : Exported PowerPoint Origin OLE slide PNGs (blank, placeholder icon detector, low res, optional --ref 3-way diff)
+
+Two-Tier Frequency Design:
+  - Tier 1 (Draft / default, no --sheet):
+      Runs <0.5 s deterministic checks only, reads `.qa_cache/` read-only, writes zero PNG clutter.
+  - Tier 2 (Final delivery / --sheet):
+      Generates color-coded contact sheets (2x2 slide, 3x2 doc, 1x2/2x2 figure & ole) + full-res
+      suspect crops ONLY for CHANGED or SUSPECT (FAIL/WARN) pages, and updates `.qa_cache/`.
+      Emits recommended read-only subagent model (`flash` for slide/doc, `inherit` for figure/ole).
+
+Usage:
+  audit-visual talk.pdf --profile slide
+  audit-visual talk.pdf --profile slide --sheet --out-dir qa_final/
+  audit-visual draft.pdf --profile doc --sheet --out-dir qa_final/
+  audit-visual final/Fig*.png --profile figure --sheet --out-dir qa_figs/
+  audit-visual ole_qa/slide_*.png --profile ole --ref ref/Fig*.png --sheet --out-dir qa_ole/
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+
+DEFAULT_GRIDS = {
+    "slide": (2, 2),
+    "doc": (3, 2),
+    "figure": (2, 2),
+    "ole": (2, 2),
+}
+
+RECOMMENDED_MODEL = {
+    "slide": "flash",
+    "doc": "flash",
+    "figure": "inherit",
+    "ole": "inherit",
+}
+
+
+def _candidate_pythons() -> list[Path]:
+    cands: list[Path] = []
+    env_py = os.environ.get("SCIENCE_PUB_PYTHON")
+    if env_py:
+        cands.append(Path(env_py).expanduser())
+    home = Path.home()
+    for rel in (
+        "miniconda3/bin/python3",
+        "anaconda3/bin/python3",
+        "miniforge3/bin/python3",
+        "mambaforge/bin/python3",
+    ):
+        p = home / rel
+        if p.is_file():
+            cands.append(p)
+    return cands
+
+
+def _ensure_runtime_deps(need_pdf: bool) -> None:
+    """Re-exec with ~/miniconda3/bin/python3 if current Python lacks PIL/numpy/pymupdf."""
+    missing = []
+    for mod in ("PIL", "numpy"):
+        try:
+            __import__(mod)
+        except Exception:
+            missing.append(mod)
+    if need_pdf:
+        try:
+            __import__("pymupdf")
+        except Exception:
+            try:
+                __import__("fitz")
+            except Exception:
+                missing.append("pymupdf")
+
+    if not missing:
+        return
+
+    if os.environ.get("_AUDIT_VISUAL_REEXEC") != "1":
+        cur = Path(sys.executable).resolve()
+        for py in _candidate_pythons():
+            try:
+                if py.resolve() == cur:
+                    continue
+                probe = "import PIL, numpy" + (", pymupdf" if need_pdf else "")
+                res = subprocess.run([str(py), "-c", probe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                if res.returncode == 0:
+                    env = os.environ.copy()
+                    env["_AUDIT_VISUAL_REEXEC"] = "1"
+                    os.execve(str(py), [str(py), *sys.argv], env)
+            except Exception:
+                continue
+
+    print(
+        f"audit-visual: missing Python packages ({', '.join(missing)}). "
+        "Run with ~/miniconda3/bin/python3 or set SCIENCE_PUB_PYTHON.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
+def _import_pymupdf():
+    try:
+        import pymupdf  # type: ignore
+        return pymupdf
+    except ImportError:
+        import fitz  # type: ignore
+        return fitz
+
+
+def _parse_grid(spec: str) -> tuple[int, int]:
+    parts = spec.lower().split("x")
+    if len(parts) != 2:
+        raise ValueError(f"Invalid --grid '{spec}' (expected CxR, e.g. 2x2 or 3x2).")
+    cols, rows = int(parts[0]), int(parts[1])
+    if cols < 1 or rows < 1:
+        raise ValueError("Grid cols and rows must be >= 1.")
+    return cols, rows
+
+
+def _rect_overlap_ratio(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    x0 = max(a[0], b[0])
+    y0 = max(a[1], b[1])
+    x1 = min(a[2], b[2])
+    y1 = min(a[3], b[3])
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    inter = (x1 - x0) * (y1 - y0)
+    area_a = max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+    area_b = max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))
+    return inter / min(area_a, area_b)
+
+
+def _rect_overlap_fraction_of_a(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    x0 = max(a[0], b[0])
+    y0 = max(a[1], b[1])
+    x1 = min(a[2], b[2])
+    y1 = min(a[3], b[3])
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    inter = (x1 - x0) * (y1 - y0)
+    area_a = max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+    return inter / area_a
+
+
+def _thumb_hash(pil_img: Any) -> str:
+    """Deterministic perceptual-stable SHA-256 on 96x96 RGB thumbnail."""
+    from PIL import Image
+
+    im = pil_img.convert("RGB").resize((96, 96), Image.Resampling.BILINEAR)
+    return hashlib.sha256(im.tobytes()).hexdigest()[:16]
+
+
+def _ncc_and_edge_corr(img_a: Any, img_b: Any) -> tuple[float, float]:
+    """Compute grayscale NCC and Sobel-like gradient correlation between two PIL Images."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    def prep(im: Any) -> Any:
+        # Letterbox onto 256x256 white canvas preserving aspect ratio
+        gray = im.convert("L")
+        contained = ImageOps.contain(gray, (256, 256), Image.Resampling.BILINEAR)
+        canvas = Image.new("L", (256, 256), 255)
+        ox = (256 - contained.width) // 2
+        oy = (256 - contained.height) // 2
+        canvas.paste(contained, (ox, oy))
+        return np.asarray(canvas, dtype=np.float32)
+
+    a = prep(img_a)
+    b = prep(img_b)
+
+    def corr(x: Any, y: Any) -> float:
+        xm = x - x.mean()
+        ym = y - y.mean()
+        denom = float(np.sqrt((xm * xm).sum() * (ym * ym).sum()))
+        if denom < 1e-6:
+            return 1.0 if float(np.abs(x - y).mean()) < 1.0 else 0.0
+        return float((xm * ym).sum() / denom)
+
+    ncc = corr(a, b)
+
+    def grad_mag(arr: Any) -> Any:
+        gx = np.abs(arr[:, 2:] - arr[:, :-2])[1:-1, :]
+        gy = np.abs(arr[2:, :] - arr[:-2, :])[:, 1:-1]
+        return np.hypot(gx, gy)
+
+    edge_corr = corr(grad_mag(a), grad_mag(b))
+    return ncc, edge_corr
+
+
+def _detect_ole_placeholder_icon(pil_img: Any) -> tuple[bool, str]:
+    """Detect broken Origin OLE slides: empty plot body or isolated tiny square placeholder icon."""
+    import numpy as np
+
+    rgb = np.asarray(pil_img.convert("RGB"), dtype=np.uint8)
+    h, w, _ = rgb.shape
+    if h < 100 or w < 100:
+        return False, ""
+    # Focus on interior slide canvas (skip top 14% title banner and bottom 10% footer)
+    y0, y1 = int(h * 0.14), int(h * 0.90)
+    x0, x1 = int(w * 0.04), int(w * 0.96)
+    roi = rgb[y0:y1, x0:x1]
+    gray = roi.mean(axis=-1)
+
+    # Non-background mask relative to dominant light canvas
+    bg = float(np.percentile(gray, 90))
+    ink = np.abs(gray - bg) > 18.0
+    ink_ratio = float(ink.mean())
+
+    # Gradient / structural edge density in interior
+    gx = np.abs(gray[:, 1:] - gray[:, :-1])
+    gy = np.abs(gray[1:, :] - gray[:-1, :])
+    edge_ratio = float(((gx > 20.0).mean() + (gy > 20.0).mean()) * 0.5)
+
+    if ink_ratio < 0.0025 or edge_ratio < 0.0012:
+        return True, f"Interior slide canvas appears nearly empty (ink={ink_ratio*100:.2f}%, edges={edge_ratio*100:.2f}%)."
+
+    # Isolated tiny square icon check: tight bounding box of all interior ink covers < 5% of interior area
+    ys, xs = np.where(ink)
+    if ys.size > 0:
+        bh = int(ys.max() - ys.min() + 1)
+        bw = int(xs.max() - xs.min() + 1)
+        bbox_area_ratio = (bh * bw) / max(1.0, float(roi.shape[0] * roi.shape[1]))
+        aspect = bw / max(1.0, float(bh))
+        if bbox_area_ratio < 0.045 and 0.65 <= aspect <= 1.55:
+            return True, (
+                f"Interior ink collapsed to a tiny square region ({bbox_area_ratio*100:.1f}% of body, "
+                f"aspect={aspect:.2f}) — probable generic Origin OLE placeholder icon."
+            )
+    return False, ""
+
+
+def _add_finding(
+    findings: list[dict[str, Any]],
+    *,
+    item: str,
+    severity: str,
+    rule: str,
+    message: str,
+) -> None:
+    findings.append({
+        "item": item,
+        "severity": severity,
+        "rule": rule,
+        "message": message,
+    })
+
+
+def audit_pdf(
+    pdf_path: Path,
+    *,
+    profile: str,
+    dpi: int = 130,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run deterministic PyMuPDF geometry + fast raster checks on every page of a PDF."""
+    import numpy as np
+    from PIL import Image
+
+    pymupdf = _import_pymupdf()
+    doc = pymupdf.open(str(pdf_path))
+    n_pages = len(doc)
+
+    # Auto-detect slide vs doc from first page aspect ratio
+    eff_profile = profile
+    if eff_profile == "auto":
+        if n_pages > 0 and doc[0].rect.width > doc[0].rect.height * 1.1:
+            eff_profile = "slide"
+        else:
+            eff_profile = "doc"
+
+    items: list[dict[str, Any]] = []
+    for p_idx in range(n_pages):
+        page = doc[p_idx]
+        p_num = p_idx + 1
+        item_id = f"{pdf_path.name}:p{p_num:02d}"
+        rect = page.rect
+        pw, ph = float(rect.width), float(rect.height)
+        page_area = max(1.0, pw * ph)
+        findings: list[dict[str, Any]] = []
+
+        # Fast 72 DPI raster for ink ratio + stable hash (takes ~6-12 ms/page)
+        pix72 = page.get_pixmap(dpi=72, alpha=False)
+        im72 = Image.frombytes("RGB", (pix72.width, pix72.height), pix72.samples)
+        rgb72 = np.asarray(im72, dtype=np.uint8)
+        ink_ratio = float(np.any(rgb72 < 245, axis=-1).mean())
+        page_hash = _thumb_hash(im72)
+
+        # Extract structured text dict
+        tdict = page.get_text("dict")
+        raw_text = page.get_text("text") or ""
+        img_infos = page.get_image_info(xrefs=True)
+
+        # 1. Blank page check (FAIL)
+        if ink_ratio < 0.0015 and len(raw_text.strip()) < 3 and len(img_infos) == 0:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="FAIL",
+                rule="VIS-BLANK",
+                message=f"Page {p_num} appears blank (ink={ink_ratio*100:.2f}%, 0 images, <3 chars).",
+            )
+
+        # Collect lines & check tofu, clipping, small font
+        # Line tuple: (block_idx, shrunk_bbox, raw_bbox, text, min_size, max_size)
+        lines_info: list[tuple[int, tuple[float, float, float, float], tuple[float, float, float, float], str, float, float]] = []
+        tofu_hits: list[str] = []
+        clip_hits: list[str] = []
+        small_font_hits: list[str] = []
+        margin_tight_hits: list[str] = []
+        body_chars = 0
+        body_lines = 0
+
+        for b_idx, blk in enumerate(tdict.get("blocks", [])):
+            if blk.get("type", 0) != 0:
+                continue
+            for ln in blk.get("lines", []):
+                spans = ln.get("spans", [])
+                if not spans:
+                    continue
+                ln_text = "".join(sp.get("text", "") for sp in spans).strip()
+                if not ln_text:
+                    continue
+                lb = ln.get("bbox")
+                if not lb or len(lb) != 4:
+                    continue
+                x0, y0, x1, y1 = (float(lb[0]), float(lb[1]), float(lb[2]), float(lb[3]))
+                lw, lh = x1 - x0, y1 - y0
+                if lw <= 0.5 or lh <= 0.5:
+                    continue
+
+                sizes = [float(sp.get("size", 10.0)) for sp in spans if (sp.get("text") or "").strip()]
+                min_sz = min(sizes) if sizes else 10.0
+                max_sz = max(sizes) if sizes else 10.0
+
+                # Track body text (exclude top 8% / bottom 10% header/footer chrome)
+                y_mid = 0.5 * (y0 + y1)
+                in_body_band = (ph * 0.08 <= y_mid <= ph * 0.90)
+                if in_body_band:
+                    body_chars += len(ln_text.replace(" ", ""))
+                    body_lines += 1
+
+                # 2. Missing glyph / tofu check (FAIL)
+                for sp in spans:
+                    stxt = sp.get("text", "")
+                    sfont = str(sp.get("font", ""))
+                    if "\ufffd" in stxt or "notdef" in sfont.lower():
+                        tofu_hits.append(stxt.strip()[:30] or sfont)
+
+                # 3. Canvas clipping check (FAIL)
+                clip_tol = 2.5
+                if x0 < -clip_tol or y0 < -clip_tol or x1 > pw + clip_tol or y1 > ph + clip_tol:
+                    clip_hits.append(f"'{ln_text[:28]}' ({x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f} vs {pw:.0f}x{ph:.0f})")
+
+                # Tight margin warning on docs (WARN)
+                if eff_profile == "doc" and in_body_band:
+                    if x0 < 10.0 or x1 > pw - 10.0 or y0 < 10.0 or y1 > ph - 10.0:
+                        margin_tight_hits.append(f"'{ln_text[:28]}'")
+
+                # Small font warning on slides (WARN; allows 8.4 pt muted captions in Touying template)
+                if eff_profile == "slide" and in_body_band:
+                    for sp in spans:
+                        st = (sp.get("text") or "").strip()
+                        ssz = float(sp.get("size", 12.0))
+                        # Require >=8 non-space chars so math subscripts/superscripts never false-positive
+                        if len(st.replace(" ", "")) >= 8 and ssz < 8.0:
+                            small_font_hits.append(f"'{st[:24]}' ({ssz:.1f} pt)")
+                            break
+
+                # Vertically shrink line bbox slightly to avoid harmless ascender/descender tight-leading overlap
+                v_pad = lh * 0.14
+                h_pad = min(1.5, lw * 0.02)
+                shrunk = (x0 + h_pad, y0 + v_pad, x1 - h_pad, y1 - v_pad)
+                if shrunk[2] > shrunk[0] and shrunk[3] > shrunk[1]:
+                    lines_info.append((b_idx, shrunk, (x0, y0, x1, y1), ln_text, min_sz, max_sz))
+
+        if tofu_hits:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="FAIL",
+                rule="VIS-TOFU",
+                message=f"Missing/unmapped glyph (U+FFFD / NotDef) detected: {', '.join(tofu_hits[:3])}.",
+            )
+        if clip_hits:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="FAIL",
+                rule="VIS-CLIP",
+                message=f"Text extends past page bounds: {'; '.join(clip_hits[:3])}.",
+            )
+        if margin_tight_hits:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="WARN",
+                rule="VIS-MARGIN-TIGHT",
+                message=f"Body text sits within 10 pt of page edge: {', '.join(margin_tight_hits[:3])}.",
+            )
+        if small_font_hits:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="WARN",
+                rule="VIS-SMALL-FONT",
+                message=f"Small slide body text (<8.0 pt): {', '.join(small_font_hits[:3])}.",
+            )
+
+        # 4. Severe text-on-text overlap check (FAIL)
+        overlap_count = 0
+        for i in range(len(lines_info)):
+            b1, s1, r1, t1, _, _ = lines_info[i]
+            for j in range(i + 1, len(lines_info)):
+                b2, s2, r2, t2, _, _ = lines_info[j]
+                # Skip identical duplicate drop-shadow / bold-stroke PDF tricks at exact same origin
+                if t1 == t2 and abs(r1[0] - r2[0]) < 1.5 and abs(r1[1] - r2[1]) < 1.5:
+                    continue
+                # Skip tiny single/two-char math fragments inside the same block (e.g. stacked limits/fractions)
+                if b1 == b2 and (len(t1) <= 2 or len(t2) <= 2):
+                    continue
+                ov = _rect_overlap_ratio(s1, s2)
+                if ov > 0.25:
+                    overlap_count += 1
+                    if overlap_count <= 2:
+                        _add_finding(
+                            findings,
+                            item=item_id,
+                            severity="FAIL",
+                            rule="VIS-TEXT-OVERLAP",
+                            message=f"Severe text overlap ({ov*100:.0f}%): '{t1[:26]}' <-> '{t2[:26]}'.",
+                        )
+
+        # 5. Embedded image checks: aspect distortion (FAIL), low effective DPI (WARN), text-image overlap (WARN)
+        img_boxes_nonbg: list[tuple[float, float, float, float]] = []
+        min_dpi_thresh = 120.0 if eff_profile == "slide" else 250.0
+        for im_info in img_infos:
+            ib = im_info.get("bbox")
+            w_px = int(im_info.get("width", 0) or 0)
+            h_px = int(im_info.get("height", 0) or 0)
+            if not ib or len(ib) != 4 or w_px < 16 or h_px < 16:
+                continue
+            ix0, iy0, ix1, iy1 = (float(ib[0]), float(ib[1]), float(ib[2]), float(ib[3]))
+            iw, ih = ix1 - ix0, iy1 - iy0
+            if iw < 10.0 or ih < 10.0:
+                continue
+            # Ignore decorative full-bleed background gradients/banners
+            img_area = iw * ih
+            if img_area < 0.72 * page_area and not (iw > pw * 0.90 and ih < ph * 0.14):
+                img_boxes_nonbg.append((ix0, iy0, ix1, iy1))
+                nat_ratio = w_px / float(h_px)
+                ren_ratio = iw / float(ih)
+                rel_err = abs(ren_ratio - nat_ratio) / max(1e-6, nat_ratio)
+                if rel_err > 0.05:
+                    _add_finding(
+                        findings,
+                        item=item_id,
+                        severity="FAIL",
+                        rule="VIS-IMG-DISTORT",
+                        message=f"Embedded image stretched by {rel_err*100:.1f}% (natural {w_px}x{h_px} vs rendered {iw:.0f}x{ih:.0f} pt).",
+                    )
+                if iw >= 24.0 and ih >= 24.0 and w_px >= 32 and h_px >= 32:
+                    eff_dpi = min(w_px / (iw / 72.0), h_px / (ih / 72.0))
+                    if eff_dpi < min_dpi_thresh:
+                        _add_finding(
+                            findings,
+                            item=item_id,
+                            severity="WARN",
+                            rule="VIS-IMG-LOW-DPI",
+                            message=f"Embedded image effective resolution is {eff_dpi:.0f} DPI (< {min_dpi_thresh:.0f} DPI for {eff_profile}).",
+                        )
+
+        # Text vs image occlusion (WARN)
+        if img_boxes_nonbg:
+            txt_img_hits = 0
+            for _, s1, _, t1, _, _ in lines_info:
+                if len(t1) < 3:
+                    continue
+                for ibox in img_boxes_nonbg:
+                    if _rect_overlap_fraction_of_a(s1, ibox) > 0.25:
+                        txt_img_hits += 1
+                        if txt_img_hits == 1:
+                            _add_finding(
+                                findings,
+                                item=item_id,
+                                severity="WARN",
+                                rule="VIS-TEXT-IMG-OVERLAP",
+                                message=f"Text '{t1[:28]}' overlaps an embedded image box (verify intentional callout vs collision).",
+                            )
+                        break
+
+        # 6. Profile-specific heuristics (WARN)
+        if eff_profile == "doc" and n_pages >= 2 and p_num == n_pages and not img_infos:
+            if 0 < body_lines <= 4:
+                body_ys = [r[3] for _, _, r, _, _, _ in lines_info if ph * 0.08 <= 0.5 * (r[1] + r[3]) <= ph * 0.90]
+                if body_ys and (max(body_ys) - ph * 0.08) / ph < 0.14:
+                    _add_finding(
+                        findings,
+                        item=item_id,
+                        severity="WARN",
+                        rule="VIS-SPARSE-PAGE",
+                        message=f"Last page has only {body_lines} body line(s) at top — likely an orphan tail page.",
+                    )
+
+        if eff_profile == "slide":
+            if body_chars > 1000 or body_lines > 26:
+                _add_finding(
+                    findings,
+                    item=item_id,
+                    severity="WARN",
+                    rule="VIS-DENSE-SLIDE",
+                    message=f"Slide body text looks dense ({body_chars} chars, {body_lines} lines) — check readability / split slide.",
+                )
+
+        fails = sum(1 for f in findings if f["severity"] == "FAIL")
+        warns = sum(1 for f in findings if f["severity"] == "WARN")
+        items.append({
+            "id": item_id,
+            "kind": "pdf_page",
+            "source": str(pdf_path),
+            "page": p_num,
+            "hash": page_hash,
+            "ink_ratio": round(ink_ratio, 4),
+            "size_pt": [round(pw, 1), round(ph, 1)],
+            "dpi": dpi,
+            "verdict": "FAIL" if fails else ("WARN" if warns else "PASS"),
+            "suspect": bool(fails or warns),
+            "findings": findings,
+        })
+
+    doc.close()
+    meta = {"profile": eff_profile, "pages": n_pages, "source": str(pdf_path)}
+    return items, meta
+
+
+def audit_image(
+    img_path: Path,
+    *,
+    profile: str,
+    ref_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run deterministic PIL + numpy checks on a single exported figure or OLE slide PNG."""
+    import numpy as np
+    from PIL import Image
+
+    eff_profile = "figure" if profile == "auto" else profile
+    item_id = img_path.name
+    findings: list[dict[str, Any]] = []
+
+    im = Image.open(img_path)
+    w_px, h_px = im.size
+    dpi_info = im.info.get("dpi")
+    dpi_x = float(dpi_info[0]) if isinstance(dpi_info, (tuple, list)) and dpi_info else None
+
+    rgb = np.asarray(im.convert("RGB"), dtype=np.uint8)
+    ink_ratio = float(np.any(rgb < 245, axis=-1).mean())
+    std_val = float(rgb.std())
+    img_hash = _thumb_hash(im)
+
+    # 1. Blank / uniform image (FAIL)
+    if std_val < 2.0 or ink_ratio < 0.002:
+        _add_finding(
+            findings,
+            item=item_id,
+            severity="FAIL",
+            rule="VIS-BLANK",
+            message=f"Image appears blank or uniform (std={std_val:.2f}, ink={ink_ratio*100:.2f}%).",
+        )
+
+    # 2. Figure edge-clipping (FAIL)
+    if eff_profile == "figure":
+        edges = {
+            "top": rgb[0, :, :],
+            "bottom": rgb[-1, :, :],
+            "left": rgb[:, 0, :],
+            "right": rgb[:, -1, :],
+        }
+        clipped = []
+        for side, arr in edges.items():
+            cnt = int(np.any(arr < 235, axis=-1).sum())
+            if cnt >= 3:
+                clipped.append(f"{side}({cnt}px)")
+        if clipped:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="FAIL",
+                rule="VIS-EDGE-CLIP",
+                message=f"Non-white ink touches outer 1-px border on {', '.join(clipped)} (possible clipped label/spine).",
+            )
+        if dpi_x is not None and dpi_x + 0.5 < 300.0:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="WARN",
+                rule="VIS-LOW-RES",
+                message=f"Figure embedded DPI is {dpi_x:.0f} (< 300 DPI).",
+            )
+        elif dpi_x is None and w_px < 900:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="WARN",
+                rule="VIS-LOW-RES",
+                message=f"Figure has no DPI metadata and narrow width ({w_px} px < 900 px).",
+            )
+
+    # 3. OLE slide checks (FAIL placeholder icon + WARN resolution)
+    if eff_profile == "ole":
+        is_ph, reason = _detect_ole_placeholder_icon(im)
+        if is_ph:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="FAIL",
+                rule="VIS-OLE-PLACEHOLDER",
+                message=reason,
+            )
+        if w_px < 1280 or h_px < 720:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="WARN",
+                rule="VIS-LOW-RES",
+                message=f"OLE QA slide PNG is {w_px}x{h_px} (< 1280x720).",
+            )
+
+    # 4. Optional reference pairwise diff (WARN)
+    ref_metrics: dict[str, Any] | None = None
+    if ref_path is not None and ref_path.is_file():
+        ref_im = Image.open(ref_path)
+        ncc, edge_corr = _ncc_and_edge_corr(ref_im, im)
+        ref_metrics = {"ref": str(ref_path), "ncc": round(ncc, 3), "edge_corr": round(edge_corr, 3)}
+        if ncc < 0.45 or edge_corr < 0.28:
+            _add_finding(
+                findings,
+                item=item_id,
+                severity="WARN",
+                rule="VIS-REF-DIFF",
+                message=f"Notable visual divergence vs reference `{ref_path.name}` (ncc={ncc:.2f}, edge={edge_corr:.2f}).",
+            )
+
+    fails = sum(1 for f in findings if f["severity"] == "FAIL")
+    warns = sum(1 for f in findings if f["severity"] == "WARN")
+    return {
+        "id": item_id,
+        "kind": "image",
+        "source": str(img_path),
+        "ref": str(ref_path) if ref_path else None,
+        "ref_metrics": ref_metrics,
+        "hash": img_hash,
+        "ink_ratio": round(ink_ratio, 4),
+        "pixels": [w_px, h_px],
+        "dpi": dpi_x,
+        "verdict": "FAIL" if fails else ("WARN" if warns else "PASS"),
+        "suspect": bool(fails or warns),
+        "findings": findings,
+    }
+
+
+def _render_item_pil(item: dict[str, Any], dpi: int = 130) -> Any:
+    from PIL import Image
+
+    if item["kind"] == "pdf_page":
+        pymupdf = _import_pymupdf()
+        doc = pymupdf.open(item["source"])
+        page = doc[item["page"] - 1]
+        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        doc.close()
+        return im
+    return Image.open(item["source"]).convert("RGB")
+
+
+def _make_pairwise_tile(ref_im: Any, cand_im: Any, tile_w: int, tile_h: int) -> Any:
+    """Place reference (left) and candidate (right) side by side with contain scaling (no stretching)."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    canvas = Image.new("RGB", (tile_w, tile_h), (255, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+    gap = 12
+    sub_h = max(40, tile_h - 24)
+    half_w = max(40, (tile_w - gap * 3) // 2)
+
+    for idx, (lbl, im) in enumerate([("REF", ref_im), ("CAND", cand_im)]):
+        fitted = ImageOps.contain(im.convert("RGB"), (half_w, sub_h), Image.Resampling.LANCZOS)
+        ox = gap + idx * (half_w + gap) + (half_w - fitted.width) // 2
+        oy = 20 + (sub_h - fitted.height) // 2
+        canvas.paste(fitted, (ox, oy))
+        draw.text((gap + idx * (half_w + gap) + 4, 4), lbl, fill=(70, 70, 70))
+    draw.line([(tile_w // 2, 16), (tile_w // 2, tile_h - 6)], fill=(210, 214, 220), width=1)
+    return canvas
+
+
+def build_contact_sheets(
+    selected: list[dict[str, Any]],
+    *,
+    profile: str,
+    out_dir: Path,
+    grid: tuple[int, int],
+    dpi: int,
+) -> tuple[list[str], list[str]]:
+    """Build color-coded contact sheets + full-res suspect crops for selected items."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    suspects_dir = out_dir / "suspects"
+
+    cols, rows = grid
+    per_sheet = cols * rows
+
+    # Tile dimensions tuned for crisp readability without huge token footprint
+    has_pairs = any(it.get("ref") for it in selected)
+    if has_pairs:
+        tile_w, tile_h = 1100, 480
+    elif profile == "slide" or profile == "ole":
+        tile_w, tile_h = 920, 540
+    elif profile == "doc":
+        tile_w, tile_h = 600, 820
+    else:
+        tile_w, tile_h = 920, 660
+
+    header_h = 34
+    pad = 14
+    sheet_paths: list[str] = []
+    suspect_paths: list[str] = []
+
+    status_colors = {
+        "FAIL": (198, 40, 40),
+        "WARN": (214, 127, 0),
+        "CHANGED": (27, 115, 232),
+        "PASS": (45, 138, 104),
+    }
+
+    # Export individual high-res suspect crops first
+    for it in selected:
+        if it["suspect"]:
+            suspects_dir.mkdir(parents=True, exist_ok=True)
+            safe_name = it["id"].replace(":", "_").replace("/", "_")
+            if not safe_name.lower().endswith(".png"):
+                safe_name += ".png"
+            sp = suspects_dir / safe_name
+            full_im = _render_item_pil(it, dpi=max(dpi, 150))
+            full_im.save(sp)
+            suspect_paths.append(str(sp))
+
+    n_sheets = max(1, math.ceil(len(selected) / per_sheet))
+    for s_idx in range(n_sheets):
+        chunk = selected[s_idx * per_sheet : (s_idx + 1) * per_sheet]
+        if not chunk:
+            continue
+        actual_rows = math.ceil(len(chunk) / cols)
+        sheet_w = cols * tile_w + (cols + 1) * pad
+        sheet_h = actual_rows * (tile_h + header_h) + (actual_rows + 1) * pad
+        sheet = Image.new("RGB", (sheet_w, sheet_h), (242, 244, 247))
+        draw = ImageDraw.Draw(sheet)
+
+        for t_idx, it in enumerate(chunk):
+            r = t_idx // cols
+            c = t_idx % cols
+            tx = pad + c * (tile_w + pad)
+            ty = pad + r * (tile_h + header_h + pad)
+
+            verdict = it["verdict"]
+            tag_key = verdict if verdict in ("FAIL", "WARN") else ("CHANGED" if it.get("changed") else "PASS")
+            hdr_rgb = status_colors[tag_key]
+
+            # Tile frame & header bar
+            draw.rectangle([tx, ty, tx + tile_w, ty + header_h], fill=hdr_rgb)
+            rules = sorted({f["rule"] for f in it["findings"]})
+            rule_str = (" | " + ", ".join(rules[:2])) if rules else ""
+            label = f"{it['id']}  [{tag_key}]{rule_str}"
+            draw.text((tx + 10, ty + 10), label[:95], fill=(255, 255, 255))
+
+            body_box = [tx, ty + header_h, tx + tile_w, ty + header_h + tile_h]
+            draw.rectangle(body_box, fill=(255, 255, 255), outline=(210, 214, 220), width=1)
+
+            im = _render_item_pil(it, dpi=dpi)
+            if it.get("ref") and Path(it["ref"]).is_file():
+                ref_im = Image.open(it["ref"]).convert("RGB")
+                tile_im = _make_pairwise_tile(ref_im, im, tile_w - 4, tile_h - 4)
+                sheet.paste(tile_im, (tx + 2, ty + header_h + 2))
+            else:
+                fitted = ImageOps.contain(im, (tile_w - 8, tile_h - 8), Image.Resampling.LANCZOS)
+                ox = tx + (tile_w - fitted.width) // 2
+                oy = ty + header_h + (tile_h - fitted.height) // 2
+                sheet.paste(fitted, (ox, oy))
+
+        out_p = out_dir / f"contact_sheet_{s_idx + 1:02d}.png"
+        sheet.save(out_p, optimize=True)
+        sheet_paths.append(str(out_p))
+
+    return sheet_paths, suspect_paths
+
+
+def _cache_file_for(inputs: list[Path], profile: str, cache_dir: Path) -> Path:
+    key_src = "|".join([profile, *[str(p.resolve()) for p in inputs]])
+    digest = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:12]
+    stem = inputs[0].stem[:24].replace(" ", "_")
+    return cache_dir / f"visual_{stem}_{profile}_{digest}.json"
+
+
+def run_audit(
+    inputs: list[Path],
+    *,
+    profile: str = "auto",
+    refs: list[Path] | None = None,
+    out_dir: Path | None = None,
+    cache_dir: Path | None = None,
+    use_cache: bool = True,
+    sheet: bool = False,
+    all_pages: bool = False,
+    commit_cache: bool = False,
+    grid_override: tuple[int, int] | None = None,
+    dpi: int = 130,
+) -> dict[str, Any]:
+    """Run unified deterministic visual audit across PDFs or images with incremental hash caching."""
+    refs = refs or []
+    all_items: list[dict[str, Any]] = []
+    detected_profile = profile
+
+    # Map refs either 1-to-1 by order or by stem match
+    ref_by_stem = {r.stem: r for r in refs}
+
+    for idx, inp in enumerate(inputs):
+        ext = inp.suffix.lower()
+        if ext == ".pdf":
+            pdf_items, meta = audit_pdf(inp, profile=profile, dpi=dpi)
+            if detected_profile == "auto":
+                detected_profile = meta["profile"]
+            all_items.extend(pdf_items)
+        elif ext in IMAGE_EXTS:
+            ref_match: Path | None = None
+            if len(refs) == len(inputs):
+                ref_match = refs[idx]
+            elif inp.stem in ref_by_stem:
+                ref_match = ref_by_stem[inp.stem]
+            elif len(refs) == 1 and len(inputs) == 1:
+                ref_match = refs[0]
+            im_item = audit_image(inp, profile=profile, ref_path=ref_match)
+            if detected_profile == "auto":
+                detected_profile = "figure"
+            all_items.append(im_item)
+        else:
+            raise ValueError(f"Unsupported input format: {inp} (expected .pdf or image file).")
+
+    if detected_profile == "auto":
+        detected_profile = "doc"
+
+    # Load incremental visual hash cache (read-only during Tier 1 drafts!)
+    prev_hashes: dict[str, str] = {}
+    cache_path: Path | None = None
+    if use_cache and inputs:
+        cdir = cache_dir if cache_dir is not None else (inputs[0].resolve().parent / ".qa_cache")
+        cache_path = _cache_file_for(inputs, detected_profile, cdir)
+        if cache_path.is_file():
+            try:
+                prev_hashes = json.loads(cache_path.read_text(encoding="utf-8")).get("hashes", {})
+            except Exception:
+                prev_hashes = {}
+
+    for it in all_items:
+        old_h = prev_hashes.get(it["id"])
+        it["changed"] = (old_h != it["hash"])
+
+    changed_items = [it for it in all_items if it["changed"]]
+    unchanged_items = [it for it in all_items if not it["changed"]]
+    suspect_items = [it for it in all_items if it["suspect"]]
+    # Tier 2 selection: CHANGED U SUSPECT (or all if --all-pages)
+    if all_pages:
+        selected_for_sheet = list(all_items)
+    else:
+        selected_for_sheet = [it for it in all_items if it["changed"] or it["suspect"]]
+
+    contact_sheets: list[str] = []
+    suspect_images: list[str] = []
+    qa_status = "AUDITED"
+
+    if sheet:
+        target_out = out_dir if out_dir is not None else (inputs[0].resolve().parent / ".qa_visual")
+        if grid_override is not None:
+            grid = grid_override
+        elif any(it.get("ref") for it in selected_for_sheet):
+            grid = (1, 2)
+        else:
+            grid = DEFAULT_GRIDS.get(detected_profile, (2, 2))
+
+        if selected_for_sheet:
+            contact_sheets, suspect_images = build_contact_sheets(
+                selected_for_sheet,
+                profile=detected_profile,
+                out_dir=target_out,
+                grid=grid,
+                dpi=dpi,
+            )
+        else:
+            qa_status = "ALL_UNCHANGED"
+
+    # Update cache ONLY on Tier 2 (--sheet) or explicit --commit-cache
+    if use_cache and cache_path is not None and (sheet or commit_cache):
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        new_hashes = {it["id"]: it["hash"] for it in all_items}
+        cache_path.write_text(
+            json.dumps({"profile": detected_profile, "hashes": new_hashes}, indent=2),
+            encoding="utf-8",
+        )
+
+    all_findings = [f for it in all_items for f in it["findings"]]
+    n_fail = sum(1 for f in all_findings if f["severity"] == "FAIL")
+    n_warn = sum(1 for f in all_findings if f["severity"] == "WARN")
+    verdict = "FAIL" if n_fail else ("WARN" if n_warn else "PASS")
+
+    report = {
+        "profile": detected_profile,
+        "tier": "tier2_sheet" if sheet else "tier1_script",
+        "status": qa_status,
+        "verdict": verdict,
+        "recommended_subagent_model": RECOMMENDED_MODEL.get(detected_profile, "flash"),
+        "counts": {
+            "total": len(all_items),
+            "changed": len(changed_items),
+            "unchanged": len(unchanged_items),
+            "suspect": len(suspect_items),
+            "selected_for_sheet": len(selected_for_sheet),
+            "FAIL": n_fail,
+            "WARN": n_warn,
+        },
+        "cache_file": str(cache_path) if cache_path else None,
+        "contact_sheets": contact_sheets,
+        "suspect_images": suspect_images,
+        "items": all_items,
+        "findings": all_findings,
+    }
+
+    if sheet and out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "visual_audit_report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    return report
+
+
+def format_report(rep: dict[str, Any]) -> str:
+    c = rep["counts"]
+    lines = [
+        f"[audit-visual:{rep['profile']}] {rep['verdict']} ({rep['tier']}, status={rep['status']}) — "
+        f"total={c['total']}, changed={c['changed']}, unchanged={c['unchanged']}, suspect={c['suspect']}, "
+        f"FAIL={c['FAIL']}, WARN={c['WARN']}",
+    ]
+    if rep["findings"]:
+        for f in rep["findings"]:
+            lines.append(f"  - [{f['severity']}] {f['item']} `{f['rule']}`: {f['message']}")
+    else:
+        lines.append("  - All deterministic visual geometry & raster checks passed.")
+
+    if rep["contact_sheets"]:
+        lines.append(
+            f"  - Contact sheet(s) ({len(rep['contact_sheets'])}, recommended read-only subagent model: `{rep['recommended_subagent_model']}`):"
+        )
+        for sp in rep["contact_sheets"]:
+            lines.append(f"      {sp}")
+    if rep["suspect_images"]:
+        lines.append(f"  - Suspect full-res crops ({len(rep['suspect_images'])}):")
+        for sp in rep["suspect_images"]:
+            lines.append(f"      {sp}")
+    if rep["tier"] == "tier2_sheet" and rep["status"] == "ALL_UNCHANGED":
+        lines.append("  - All pages/images unchanged since last visual QA and 0 suspects (pass --all-pages to force fresh sheet).")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Unified post-render visual QA gate (PyMuPDF + PIL/numpy) with incremental hash diff & contact sheets."
+    )
+    ap.add_argument("inputs", type=Path, nargs="+", help="One or more PDF or image files to audit.")
+    ap.add_argument(
+        "--profile",
+        choices=("auto", "slide", "doc", "figure", "ole"),
+        default="auto",
+        help="Audit profile (default: auto).",
+    )
+    ap.add_argument("--ref", type=Path, nargs="*", default=[], help="Optional reference image(s) for pairwise/3-way diff.")
+    ap.add_argument("--out-dir", type=Path, default=None, help="Output directory for contact sheets, suspect crops & JSON report.")
+    ap.add_argument("--cache-dir", type=Path, default=None, help="Incremental hash cache directory (default: <input_dir>/.qa_cache).")
+    ap.add_argument("--no-cache", action="store_true", help="Disable incremental page-hash cache.")
+    ap.add_argument("--sheet", action="store_true", help="Tier 2 mode: build contact sheet(s) + suspect crops and update cache.")
+    ap.add_argument("--all-pages", action="store_true", help="Include unchanged pages in contact sheet as well.")
+    ap.add_argument("--commit-cache", action="store_true", help="Update hash cache even without --sheet.")
+    ap.add_argument("--grid", type=str, default=None, help="Override contact sheet grid (e.g. 2x2, 3x2, 1x2).")
+    ap.add_argument("--dpi", type=int, default=130, help="PDF rasterization DPI for contact sheets & suspect crops (default: 130).")
+    ap.add_argument("--strict", action="store_true", help="Return non-zero exit code on WARN as well as FAIL.")
+    ap.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON report.")
+    args = ap.parse_args(argv)
+
+    missing_files = [str(p) for p in args.inputs if not p.is_file()]
+    if missing_files:
+        print(f"audit-visual: file(s) not found: {', '.join(missing_files)}", file=sys.stderr)
+        return 2
+
+    need_pdf = any(p.suffix.lower() == ".pdf" for p in args.inputs)
+    _ensure_runtime_deps(need_pdf=need_pdf)
+
+    grid_override = _parse_grid(args.grid) if args.grid else None
+    rep = run_audit(
+        args.inputs,
+        profile=args.profile,
+        refs=args.ref,
+        out_dir=args.out_dir,
+        cache_dir=args.cache_dir,
+        use_cache=not args.no_cache,
+        sheet=args.sheet,
+        all_pages=args.all_pages,
+        commit_cache=args.commit_cache,
+        grid_override=grid_override,
+        dpi=args.dpi,
+    )
+
+    if args.as_json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(format_report(rep))
+
+    if rep["counts"]["FAIL"] > 0 or (args.strict and rep["counts"]["WARN"] > 0):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

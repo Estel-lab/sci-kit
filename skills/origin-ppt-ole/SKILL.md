@@ -18,10 +18,11 @@ export for 3-way visual QA (`Python/Reference ↔ Native Origin ↔ PowerPoint O
 
 ## Primary Command
 
-- **Validate config or audit an existing `.pptx` (pure WSL `python3`, no COM)**:
+- **Validate config, audit an existing `.pptx`, or run scripted OLE visual triage (pure WSL `python3`, no COM)**:
   ```bash
   python3 ~/.agents/skills/origin-ppt-ole/scripts/embed_origin_ole.py --validate-only --config ole_embed_jobs.json
   python3 ~/.agents/skills/origin-ppt-ole/scripts/embed_origin_ole.py --audit-pptx deck.pptx
+  python3 ~/.agents/skills/origin-ppt-ole/scripts/embed_origin_ole.py --audit-qa-dir qa_ole/ [--ref ref/Fig*.png]
   ```
 - **Run live Windows OriginPro → PowerPoint COM embedding (via `winpy`)**:
   ```bash
@@ -57,9 +58,14 @@ before debugging any COM, clipboard, or Origin window failure:
 2. **ZIP ProgID audit** (`--audit-pptx`): Confirm exact expected count of
    `ppt/embeddings/oleObject*.bin` files and `progId="Origin95.Graph"` (or
    `Origin50.Graph`) — zero fallback static pictures.
-3. **3-way Visual QA** (`--export-qa-dir`): Export PowerPoint slide PNGs and
-   inspect via a read-only subagent confirming crisp live vector rendering, zero
-   generic Origin placeholder icons, and zero clipping or textbox overlap.
+3. **Tier-2 Scripted OLE Triage + Contact-Sheet Visual QA** (`--export-qa-dir` → `--audit-qa-dir`):
+   Export PowerPoint slide PNGs once at final delivery, then run
+   `embed_origin_ole.py --audit-qa-dir <dir> [--ref <ref_pngs>]` (calls
+   `audit-visual --profile ole --sheet` to mechanically detect empty frames,
+   generic Origin placeholder icons, low resolution, and 3-way similarity diff,
+   generating side-by-side contact sheets with `.qa_cache/` incremental diff).
+   Dispatch **1 `inherit` read-only subagent** to sweep `contact_sheet_*.png`
+   and zoom into `suspects/` only if flagged.
 
 ## Bundled Files
 

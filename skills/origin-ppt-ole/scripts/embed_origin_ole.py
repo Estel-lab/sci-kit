@@ -415,9 +415,30 @@ def main() -> int:
     parser.add_argument("--graph", type=str, help="Single-item mode: Origin graph short name.")
     parser.add_argument("--box-in", type=float, nargs=4, metavar=("L", "T", "W", "H"), help="Target box in inches.")
     parser.add_argument("--export-qa-dir", type=str, help="Optional dir to export PowerPoint slide PNGs.")
+    parser.add_argument("--audit-qa-dir", type=Path, help="WSL/Linux-safe post-export OLE visual QA via bin/audit-visual --profile ole --sheet.")
+    parser.add_argument("--ref", type=Path, nargs="*", default=[], help="Optional reference figure PNG(s) paired with --audit-qa-dir for 3-way diff.")
+    parser.add_argument("--sheet-out", type=Path, default=None, help="Output directory for OLE contact sheets when using --audit-qa-dir (default: <audit-qa-dir>/qa_sheets).")
     parser.add_argument("--validate-only", action="store_true", help="Validate config schema without running COM.")
     parser.add_argument("--audit-pptx", type=Path, help="Inspect an existing .pptx ZIP for OLE objects & ProgIDs.")
     args = parser.parse_args()
+
+    if args.audit_qa_dir:
+        import subprocess
+
+        pngs = sorted(args.audit_qa_dir.rglob("*.png"))
+        pngs = [p for p in pngs if "qa_sheets" not in p.parts and "suspects" not in p.parts and not p.name.startswith("contact_sheet_")]
+        if not pngs:
+            print(f"No exported slide PNGs found under {args.audit_qa_dir}", file=sys.stderr)
+            return 2
+        av_bin = Path(__file__).resolve().parents[3] / "bin" / "audit-visual"
+        if not av_bin.is_file():
+            print(f"audit-visual not found at {av_bin}", file=sys.stderr)
+            return 2
+        out_dir = args.sheet_out or (args.audit_qa_dir / "qa_sheets")
+        cmd = [str(av_bin), *[str(p) for p in pngs], "--profile", "ole", "--sheet", "--out-dir", str(out_dir)]
+        if args.ref:
+            cmd.extend(["--ref", *[str(r) for r in args.ref]])
+        return subprocess.run(cmd).returncode
 
     if args.audit_pptx:
         print(json.dumps(inspect_pptx_ole_zip(args.audit_pptx), indent=2, ensure_ascii=False))

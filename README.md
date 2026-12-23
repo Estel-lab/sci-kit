@@ -1,6 +1,6 @@
 <div align="center">
 
-# `sci-kit`
+# `science-pub`
 
 **End-to-End Academic Research Skill Bundle & Deterministic CLI Toolkit**
 
@@ -16,11 +16,11 @@ English | [简体中文](README.zh-CN.md)
 
 ---
 
-`sci-kit` is a dual-harness AI Agent Skill plugin and deterministic script suite built for **physics, semiconductor, optics, device, and computational research workflows**. It pairs structured methodology skills with executable verification scripts so quality gates are enforced by code rather than model memory alone.
+`science-pub` is a dual-harness AI Agent Skill plugin and deterministic script suite built for **physics, semiconductor, optics, device, and computational research workflows**. It pairs structured methodology skills with executable verification scripts so quality gates are enforced by code rather than model memory alone.
 
 ## Design Principles
 
-- **Dual-Harness Native Packaging**: Ships both `plugin.json` (**Antigravity**) and `.claude-plugin/plugin.json` (**Claude Code**, exposing `/sci-kit:<skill>`), plus shared `~/.agents/skills/` symlinks for **Codex** and **Pi**.
+- **Dual-Harness Native Packaging**: Ships both `plugin.json` (**Antigravity**) and `.claude-plugin/plugin.json` (**Claude Code**, exposing `/science-pub:<skill>`), plus shared `~/.agents/skills/` symlinks for **Codex** and **Pi**.
 - **Reference, Don't Fork External Skills**: Third-party and companion skills are declared in [`dependencies.json`](dependencies.json) without vendoring their source code, keeping upstream `npx skills` / `git pull` updates clean and low-frequency skills at zero persistent context load (`disable-model-invocation: true`).
 - **Deterministic Gates First**: Visual layout collisions, prohibited coinages/curve-recital prose, PowerPoint Ghost-Deck/ASCII-math defects, OriginPro OLE ProgID integrity, and BibTeX citation hallucinations are checked programmatically.
 
@@ -30,17 +30,17 @@ English | [简体中文](README.zh-CN.md)
 
 | Skill | Invocation (Antigravity / Claude Code) | Core Workflow & Executable Scripts |
 | :--- | :--- | :--- |
-| **`sci-kit`** | Manual (`/sci-kit`) | Zero-context-load single-entry router across all owned skills, local CLIs, and referenced external skills. |
-| **`physics-paper-craft`** | Auto (`/sci-kit:physics-paper-craft`) | 5 non-negotiable physics writing rules (causal Results, intuition-first concepts, zero figure-number redundancy, verified literature grounding, zero coinages) + 50-point pre-delivery scorecard + [`audit_physics_prose.py`](skills/physics-paper-craft/scripts/audit_physics_prose.py). |
-| **`paper-figure-style`** | Auto (`/sci-kit:paper-figure-style`) | **Two-Round HTML Funnel**: Round-1 grayscale architecture comparison (with anti-monotony & `D → T → R → M → B` heterogeneous chart-form gate) → Round-2 palette comparison seeded with [`default_palettes.json`](skills/paper-figure-style/references/default_palettes.json) → [`audit_figure_layout.py`](skills/paper-figure-style/scripts/audit_figure_layout.py) object/raster QA → 600 DPI export & manuscript color sync. Includes [`lab_house_c.mplstyle`](skills/paper-figure-style/references/lab_house_c.mplstyle), [`extract_palette.py`](skills/paper-figure-style/scripts/extract_palette.py), and [`build_style_gallery.py`](skills/paper-figure-style/scripts/build_style_gallery.py). |
-| **`origin-ppt-ole`** | Auto (`/sci-kit:origin-ppt-ole`) | Windows COM batch embedding of live, double-clickable `Origin95.Graph` OLE objects from `.opju` into `.pptx` slides via [`embed_origin_ole.py`](skills/origin-ppt-ole/scripts/embed_origin_ole.py), with WSL-to-Temp staging, clipboard polling, `win -d` fallback, ZIP ProgID verification, and 3-way visual QA. |
-| **`research-talk-ppt`** | Auto (`/sci-kit:research-talk-ppt`) | **One Slide, One Claim** & Ghost-Deck logic test, 6 scene presets ([`scene-presets.md`](skills/research-talk-ppt/references/scene-presets.md)), 300 DPI red-box literature evidence cropper ([`crop_pdf_evidence.py`](skills/research-talk-ppt/scripts/crop_pdf_evidence.py)), automated `.pptx` QA & backup-slide hiding ([`audit_pptx_deck.py`](skills/research-talk-ppt/scripts/audit_pptx_deck.py)), and handoff to `ppt-master`. |
+| **`science-pub`** | Manual (`/science-pub`) | Zero-context-load single-entry router across all owned skills, local CLIs, and referenced external skills. |
+| **`physics-paper-craft`** | Auto (`/science-pub:physics-paper-craft`) | 5 non-negotiable physics writing rules (causal Results, intuition-first concepts, zero figure-number redundancy, verified literature grounding, zero coinages) + 50-point pre-delivery scorecard + [`audit_physics_prose.py`](skills/physics-paper-craft/scripts/audit_physics_prose.py). |
+| **`paper-figure-style`** | Auto (`/science-pub:paper-figure-style`) | **Two-Round HTML Funnel**: Round-1 grayscale architecture comparison (with anti-monotony & `D → T → R → M → B` heterogeneous chart-form gate) → Round-2 palette comparison seeded with [`default_palettes.json`](skills/paper-figure-style/references/default_palettes.json) → [`audit_figure_layout.py`](skills/paper-figure-style/scripts/audit_figure_layout.py) object/raster QA → 600 DPI export & manuscript color sync. Includes [`lab_house_c.mplstyle`](skills/paper-figure-style/references/lab_house_c.mplstyle), [`extract_palette.py`](skills/paper-figure-style/scripts/extract_palette.py), and [`build_style_gallery.py`](skills/paper-figure-style/scripts/build_style_gallery.py). |
+| **`origin-ppt-ole`** | Auto (`/science-pub:origin-ppt-ole`) | Windows COM batch embedding of live, double-clickable `Origin95.Graph` OLE objects from `.opju` into `.pptx` slides via [`embed_origin_ole.py`](skills/origin-ppt-ole/scripts/embed_origin_ole.py), with WSL-to-Temp staging, clipboard polling, `win -d` fallback, ZIP ProgID verification, and 3-way visual QA. |
+| **`research-talk-ppt`** | Auto (`/science-pub:research-talk-ppt`) | **One Slide, One Claim** & Ghost-Deck logic test, 6 scene presets ([`scene-presets.md`](skills/research-talk-ppt/references/scene-presets.md)), 300 DPI red-box literature evidence cropper ([`crop_pdf_evidence.py`](skills/research-talk-ppt/scripts/crop_pdf_evidence.py)), automated `.pptx` QA & backup-slide hiding ([`audit_pptx_deck.py`](skills/research-talk-ppt/scripts/audit_pptx_deck.py)), and handoff to `ppt-master`. |
 
-### Plugin Slash Subcommands (`/sci-kit:<cmd>`, Zero Context Load)
+### Plugin Slash Subcommands (`/science-pub:<cmd>`, Zero Context Load)
 
-Typing `/sci-kit` in Antigravity CLI or Claude Code autocompletes 10 lightweight plugin-only subcommands (`disable-model-invocation: true`, intentionally not symlinked into `~/.agents/skills/` so the `sci-kit:` namespace stays intact):
+Typing `/science-pub` in Antigravity CLI or Claude Code autocompletes 10 lightweight plugin-only subcommands (`disable-model-invocation: true`, intentionally not symlinked into `~/.agents/skills/` so the `science-pub:` namespace stays intact):
 
-`/sci-kit:paper` · `/sci-kit:figure` · `/sci-kit:ole` · `/sci-kit:talk` · `/sci-kit:doc` · `/sci-kit:prior-art` · `/sci-kit:lint` · `/sci-kit:review` · `/sci-kit:rebuttal` · `/sci-kit:doctor`
+`/science-pub:paper` · `/science-pub:figure` · `/science-pub:ole` · `/science-pub:talk` · `/science-pub:doc` · `/science-pub:prior-art` · `/science-pub:lint` · `/science-pub:review` · `/science-pub:rebuttal` · `/science-pub:doctor`
 
 ---
 
@@ -88,7 +88,8 @@ audit-submission draft.md --bib refs.bib --json
 - **`sync-metrics`** (`metrics.json` → `metrics.tex` / `metrics.typ` + `--verify`): single-source numeric macro binding & stale-number check across prose, captions, and slides.
 - **`lint-talk-typ`**: `<0.1 s` Typst/Touying pre-flight gate catching Markdown `**bold**`, math `\ ` linebreaks, bare ASCII subscripts, broken `#image`, forbidden terms, and cropped PNG edge-bleed (`--check-crops`).
 - **`rev-diff`**: pure-stdlib Word comment extractor (`rev-diff docx-comments reviewed.docx -o rr_tracker.csv` feeding `audit_rebuttal.py`) and `latexdiff` wrapper (`rev-diff tex old.tex new.tex -o diff.tex --pdf`).
-- **`pan-docx` / `audit-docx-omml` / `word2pdf`**: single-source `.tex`/`.md` → Word with `STIX Two Math` OMML injection, XML/OMML pre-flight gate, and real Microsoft Word COM PDF export.
+- **`audit-visual`**: unified Two-Tier post-render visual QA gate (`--profile slide|doc|figure|ole`, `PyMuPDF + PIL/numpy`) catching missing glyphs, page/edge clipping, blank/OLE placeholder frames, image aspect distortion, severe text overlap, and heuristic layout suspects in `<0.5 s` (Tier 1 draft), plus `.qa_cache/` incremental page-hash diff & contact sheets (`--sheet`) for fast Tier-2 subagent review (`flash` for slides/docs, `inherit` for 600 DPI figures/OLE).
+- **`pan-docx` / `audit-docx-omml` / `word2pdf`**: single-source `.tex`/`.md` → Word with `STIX Two Math` OMML injection, `<0.1 s` XML/OMML draft gate (zero Word COM), and `--qa-final` single Word COM export piped into `audit-visual`.
 
 ---
 
@@ -122,17 +123,17 @@ python3 skills/research-talk-ppt/scripts/crop_pdf_evidence.py paper.pdf \
 ### 1. Clone and Link Locally (Linux / WSL / macOS)
 
 ```bash
-git clone https://github.com/Estel-lab/sci-kit.git ~/src/sci-kit
-cd ~/src/sci-kit
+git clone https://github.com/Estel-lab/science-pub.git ~/src/science-pub
+cd ~/src/science-pub
 bash scripts/link_local.sh
 ```
 
 `link_local.sh` performs:
-1. Mounts the Antigravity plugin at `~/.gemini/config/plugins/sci-kit`.
+1. Mounts the Antigravity plugin at `~/.gemini/config/plugins/science-pub`.
 2. Symlinks all 5 owned skills into `~/.agents/skills/` (shared across Codex, Claude Code, Pi, and Antigravity).
 3. Symlinks `bin/oa-prior-art` and `bin/lint-manuscript` into `~/.local/bin/`.
 
-For **Claude Code** plugin namespace (`/sci-kit:<skill>`), point Claude Code's plugin loader at this repository (uses `.claude-plugin/plugin.json`).
+For **Claude Code** plugin namespace (`/science-pub:<skill>`), point Claude Code's plugin loader at this repository (uses `.claude-plugin/plugin.json`).
 
 ### 2. Optional Python Scientific & Presentation Packages
 
@@ -157,7 +158,7 @@ python3 scripts/doctor.py --check-win
 
 ## Referenced Companion & External Skills
 
-`sci-kit` coordinates with external skills declared in [`dependencies.json`](dependencies.json) without duplicating their repositories:
+`science-pub` coordinates with external skills declared in [`dependencies.json`](dependencies.json) without duplicating their repositories:
 
 - **Companion Repo**: [`Estel-lab/sci-writing-craft`](https://github.com/Estel-lab/sci-writing-craft) — IMRaD blueprints, APS/LaTeX linting, local textbook lookup, submission/rebuttal/review playbooks.
 - **Auto-Invoked Companions**: `pptx`, `origin-publication-figures`, `academic-humanizer`, `paper-fetch`, `docx`, `llm-wiki`.
@@ -168,9 +169,9 @@ python3 scripts/doctor.py --check-win
 ## Repository Structure
 
 ```text
-sci-kit/
+science-pub/
 ├── plugin.json                         # Antigravity plugin manifest
-├── .claude-plugin/plugin.json          # Claude Code plugin manifest (/sci-kit:<skill>)
+├── .claude-plugin/plugin.json          # Claude Code plugin manifest (/science-pub:<skill>)
 ├── dependencies.json                   # Referenced external/companion skills manifest
 ├── bin/
 │   ├── oa-prior-art                    # 4-source prior-art search + BibTeX export & verifier
@@ -192,7 +193,7 @@ sci-kit/
 │   ├── link_local.sh                   # Plugin, ~/.agents/skills, and ~/.local/bin linker
 │   └── doctor.py                       # Full-stack health & environment verifier
 └── skills/
-    ├── sci-kit/                        # Manual workflow router (/sci-kit)
+    ├── science-pub/                        # Manual workflow router (/science-pub)
     ├── physics-paper-craft/            # 5 physics writing red lines + author voice profile + prose/rebuttal auditors
     ├── paper-figure-style/             # 2-round HTML funnel, palettes, mplstyle, layout/font-warning auditor
     ├── origin-ppt-ole/                 # Windows COM live Origin95.Graph OLE embedder

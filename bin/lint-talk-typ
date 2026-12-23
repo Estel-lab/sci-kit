@@ -6,11 +6,13 @@ Catches mechanical mistakes in <0.1 s before `typst compile` and visual QA:
   - TYP-MATH-BACKSLASH-SPACE: `\\ ` inside `$...$` math (Typst treats `\\` as a linebreak; use `thin`)
   - TYP-ASCII-SUBSCRIPT     : Bare ASCII subscripts like `F_M2a`, `Var_fl`, `eta_Kane` outside math/code
   - TYP-MISSING-IMAGE       : Broken `#image("...")` paths relative to `--root` or the `.typ` file
-  - TYP-FORBIDDEN-TERM      : Optional banned/negative/engineering terms (`--forbid` / `--forbid-preset`)
+  - TYP-FORBIDDEN-TERM      : Unified academic tone regex families (`references/academic_tone_rules.json`, on by default) + custom `--forbid`
+  - TYP-COMPOUND-TITLE      : Slide title containing semicolon (`;` / `；`) — likely two claims crammed on one slide
+  - TYP-MULTI-TABLE         : Single slide containing >=2 `#table(` blocks — violates One Slide, One Claim
   - CROP-EDGE-BLEED         : Optional non-white ink touching the cut border of cropped PNGs (`--check-crops`)
 
 Usage:
-  lint-talk-typ talk.typ [--root .] [--forbid-preset prl-physics] [--forbid "foo,bar"]
+  lint-talk-typ talk.typ [--root .] [--strict] [--compile talk.pdf]
   lint-talk-typ talk.typ --check-crops assets/crop_*.png [--json]
 """
 
@@ -19,9 +21,12 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+TONE_RULES_PATH = Path(__file__).resolve().parent.parent / "references" / "academic_tone_rules.json"
 
 PRESETS: dict[str, list[str]] = {
     "prl-physics": [
@@ -36,7 +41,27 @@ PRESETS: dict[str, list[str]] = {
         "虚高",
         "推翻共识",
     ],
+    "academic-zh": [],
 }
+
+
+def load_tone_rules(rules_path: Path | None = None) -> list[dict[str, Any]]:
+    """Load compiled regex tone families from the shared science-pub JSON library."""
+    p = rules_path if rules_path is not None else TONE_RULES_PATH
+    if not p.is_file():
+        return []
+    data = json.loads(p.read_text(encoding="utf-8"))
+    compiled: list[dict[str, Any]] = []
+    for fam in data.get("families", []):
+        flags = re.I if fam.get("case_insensitive") else 0
+        compiled.append({
+            "id": fam["id"],
+            "label": fam.get("label", fam["id"]),
+            "severity": fam.get("severity", "FAIL"),
+            "regex": re.compile(fam["pattern"], flags),
+            "suggestion": fam.get("suggestion", ""),
+        })
+    return compiled
 
 # Match `$...$` inline/display math spans (non-escaped `$`)
 MATH_SPAN_RE = re.compile(r"(?<!\\)\$(.+?)(?<!\\)\$", re.DOTALL)
@@ -50,6 +75,15 @@ ASCII_SUB_RE = re.compile(
     r"_[A-Za-z0-9θ]+)"
     r"(?![A-Za-z0-9_./\\-])"
 )
+# Slide boundary & title patterns (Stargazer `== Title`, `#slide(title: [...])`, `#backup-slide(...)`, `#slide-head(...)`)
+SLIDE_BOUNDARY_RE = re.compile(
+    r"^\s*(?:==\s+|#(?:slide|backup-slide|section-slide|title-slide)\b)"
+)
+LEVEL2_TITLE_RE = re.compile(r"^\s*==\s+(.+)$")
+SLIDE_ARG_TITLE_RE = re.compile(r"#slide\s*\([^)]*title\s*:\s*(?:\[([^\]]+)\]|\"([^\"]+)\")")
+BACKUP_TITLE_RE = re.compile(r'#backup-slide\s*\(\s*"[^"]*"\s*,\s*(?:"([^"]+)"|\[([^\]]+)\])')
+SLIDE_HEAD_TITLE_RE = re.compile(r'#slide-head\s*\(\s*(?:"[^"]*"|\[[^\]]*\])\s*,\s*(?:"([^"]+)"|\[([^\]]+)\])')
+TABLE_CALL_RE = re.compile(r"#table\s*\(")
 
 
 def _strip_comments_and_code(line: str) -> str:
@@ -65,14 +99,61 @@ def lint_typst_text(
     source_path: Path | None = None,
     root_dir: Path | None = None,
     forbid_terms: list[str] | None = None,
+    tone_rules: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     lines = text.splitlines()
+    in_slide = False
+    slide_start_line = 0
+    slide_table_count = 0
+
+    def _flush_slide_tables() -> None:
+        if in_slide and slide_table_count >= 2:
+            findings.append({
+                "severity": "WARN",
+                "rule": "TYP-MULTI-TABLE",
+                "line": slide_start_line,
+                "message": (
+                    f"Slide starting at L{slide_start_line} contains {slide_table_count} `#table(` blocks; "
+                    "split into separate slides to uphold One Slide, One Claim (一页一事)."
+                ),
+            })
 
     for lineno, raw_line in enumerate(lines, start=1):
         line = _strip_comments_and_code(raw_line)
         if not line.strip():
             continue
+
+        # Track slide boundaries & check One-Slide-One-Claim signals
+        if SLIDE_BOUNDARY_RE.match(line):
+            _flush_slide_tables()
+            in_slide = True
+            slide_start_line = lineno
+            slide_table_count = 0
+
+        title_text: str | None = None
+        if m := LEVEL2_TITLE_RE.match(line):
+            title_text = m.group(1).strip()
+        elif m := SLIDE_ARG_TITLE_RE.search(line):
+            title_text = (m.group(1) or m.group(2) or "").strip()
+        elif m := BACKUP_TITLE_RE.search(line):
+            title_text = (m.group(1) or m.group(2) or "").strip()
+        elif m := SLIDE_HEAD_TITLE_RE.search(line):
+            title_text = (m.group(1) or m.group(2) or "").strip()
+
+        if title_text and ("；" in title_text or ";" in title_text):
+            findings.append({
+                "severity": "WARN",
+                "rule": "TYP-COMPOUND-TITLE",
+                "line": lineno,
+                "message": (
+                    f"Slide title `{title_text[:48]}` contains a semicolon (`;`/`；`), "
+                    "signaling two claims on one slide; consider splitting (一页一事)."
+                ),
+            })
+
+        if in_slide and TABLE_CALL_RE.search(line):
+            slide_table_count += len(TABLE_CALL_RE.findall(line))
 
         # 1. Markdown **bold** outside code spans
         no_code = CODE_SPAN_RE.sub(" ", line)
@@ -129,16 +210,31 @@ def lint_typst_text(
                         "message": f"Referenced image not found: `{rel}` (resolved `{candidate}`).",
                     })
 
-        # 5. Forbidden terms
+        # 5. Forbidden terms (custom literal terms + shared regex tone families)
+        matched_spans: set[str] = set()
+        if tone_rules:
+            for fam in tone_rules:
+                for tm in fam["regex"].finditer(no_code):
+                    tok = tm.group(0)
+                    matched_spans.add(tok)
+                    sugg = f" 建议：{fam['suggestion']}" if fam["suggestion"] else ""
+                    findings.append({
+                        "severity": fam["severity"],
+                        "rule": "TYP-FORBIDDEN-TERM",
+                        "line": lineno,
+                        "message": f"[{fam['label']}] Non-academic term `{tok}` detected.{sugg}",
+                    })
         if forbid_terms:
             for term in forbid_terms:
-                if term and term in line:
+                if term and term in line and term not in matched_spans:
                     findings.append({
                         "severity": "FAIL",
                         "rule": "TYP-FORBIDDEN-TERM",
                         "line": lineno,
                         "message": f"Forbidden term `{term}` detected.",
                     })
+
+    _flush_slide_tables()
 
     counts = {
         "FAIL": sum(1 for f in findings if f["severity"] == "FAIL"),
@@ -201,10 +297,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Pre-flight linter for Typst/Touying slides and cropped figure assets.")
     ap.add_argument("typ_file", type=Path, help="Path to `.typ` presentation file")
     ap.add_argument("--root", type=Path, default=None, help="Typst project `--root` directory for leading-`/` image paths")
-    ap.add_argument("--forbid", default="", help="Comma-separated forbidden terms")
-    ap.add_argument("--forbid-preset", choices=sorted(PRESETS.keys()), default=None, help="Built-in forbidden term preset")
+    ap.add_argument("--forbid", default="", help="Comma-separated extra forbidden terms")
+    ap.add_argument("--forbid-preset", choices=sorted(PRESETS.keys()), default="academic-zh", help="Built-in forbidden term preset (default: academic-zh using shared academic_tone_rules.json)")
+    ap.add_argument("--no-tone-check", action="store_true", help="Disable shared academic_tone_rules.json regex tone checks")
     ap.add_argument("--check-crops", nargs="*", default=[], help="Optional cropped PNG files to check for edge-bleed ink")
     ap.add_argument("--strict", action="store_true", help="Treat WARN findings as non-zero exit")
+    ap.add_argument("--compile", type=Path, default=None, metavar="OUT_PDF", help="Hard compile gate: run `typst compile` to OUT_PDF ONLY if lint passes, then run Tier-1 audit-visual")
+    ap.add_argument("--no-visual-audit", action="store_true", help="Skip post-compile audit-visual --profile slide check")
+    ap.add_argument("--qa-sheet", type=Path, default=None, metavar="OUT_DIR", help="Tier-2 final delivery: after --compile, run audit-visual --profile slide --sheet --out-dir OUT_DIR")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
     args = ap.parse_args(argv)
 
@@ -217,12 +317,14 @@ def main(argv: list[str] | None = None) -> int:
         terms.extend(PRESETS[args.forbid_preset])
     if args.forbid:
         terms.extend([t.strip() for t in args.forbid.split(",") if t.strip()])
+    tone_rules = [] if args.no_tone_check else load_tone_rules()
 
     rep = lint_typst_text(
         args.typ_file.read_text(encoding="utf-8"),
         source_path=args.typ_file.resolve(),
         root_dir=args.root.resolve() if args.root else None,
         forbid_terms=terms,
+        tone_rules=tone_rules,
     )
     if args.check_crops:
         crop_findings = check_crop_edge_bleed([Path(c) for c in args.check_crops])
@@ -239,8 +341,32 @@ def main(argv: list[str] | None = None) -> int:
             loc = f"L{f['line']} " if f["line"] else ""
             print(f"  - [{f['severity']}] {loc}{f['rule']}: {f['message']}")
 
-    if rep["counts"]["FAIL"] > 0 or (args.strict and rep["counts"]["WARN"] > 0):
+    failed = rep["counts"]["FAIL"] > 0 or (args.strict and rep["counts"]["WARN"] > 0)
+    if failed:
+        if args.compile is not None:
+            print(f"[BLOCKED] Refusing to compile `{args.compile}` because lint failed.", file=sys.stderr)
         return 1
+
+    if args.compile is not None:
+        cmd = ["typst", "compile"]
+        if args.root is not None:
+            cmd.extend(["--root", str(args.root)])
+        cmd.extend([str(args.typ_file), str(args.compile)])
+        proc = subprocess.run(cmd)
+        if proc.returncode != 0:
+            return proc.returncode
+        print(f"[COMPILED] {args.compile}")
+        if not args.no_visual_audit:
+            audit_visual_bin = Path(__file__).resolve().parent / "audit-visual"
+            if audit_visual_bin.is_file():
+                av_cmd = [str(audit_visual_bin), str(args.compile), "--profile", "slide"]
+                if args.qa_sheet is not None:
+                    av_cmd.extend(["--sheet", "--out-dir", str(args.qa_sheet)])
+                av_proc = subprocess.run(av_cmd)
+                if av_proc.returncode == 1:
+                    return 1
+                if av_proc.returncode != 0:
+                    print("[WARN] Post-compile audit-visual skipped (runtime deps unavailable).", file=sys.stderr)
     return 0
 
 

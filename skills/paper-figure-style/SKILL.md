@@ -22,7 +22,7 @@ export print-ready finals and synchronize manuscript wording.
 
 Every stage can be entered standalone when an earlier gate is already locked
 (e.g., jump straight to Stage 2 if panel architecture is frozen). Before
-writing code or rendering any gallery, briefly state the **3–5 line `sci-kit`
+writing code or rendering any gallery, briefly state the **3–5 line `science-pub`
 execution path & rationale** (entry stage, Round-1/Round-2 gates, WSL Python
 runtime, and user sign-off checkpoints).
 
@@ -132,6 +132,11 @@ open their deeper reference libraries only when a figure needs them:
   ```
 - Deliver a clickable **`file://wsl.localhost/<Distro>/...`** link and name
   your recommendation + trade-offs.
+- **Tier-1 QA rule (Zero intermediate LLM vision)**: Run `audit_figure_layout.py`
+  on Round-1 candidate scripts/PNGs to block font/clipping/glyph bugs
+  mechanically, then let the user visually compare candidates directly in the
+  browser HTML gallery (do **not** spend LLM vision turns inspecting every
+  intermediate Round-1 PNG unless the script flags `FAIL`).
 - **⛔ BLOCKING GATE 1**: Wait for the user to approve or revise the locked
   architecture before moving to Stage 2 palette exploration.
 
@@ -172,7 +177,10 @@ open their deeper reference libraries only when a figure needs them:
   python3 ~/.agents/skills/paper-figure-style/scripts/build_style_gallery.py \
       --stage palette --config palette_gallery.json --out candidates_palette/index.html
   ```
-- Deliver a clickable **`file://wsl.localhost/<Distro>/...`** link.
+- Deliver a clickable **`file://wsl.localhost/<Distro>/...`** link (same Tier-1
+  rule: rely on `extract_palette.py --audit` + `audit_figure_layout.py` + user
+  browser review; skip LLM vision on intermediate Round-2 candidates unless a
+  script reports `FAIL`).
 - **⛔ BLOCKING GATE 2**: Wait for the user to lock the final palette before
   overwriting production figures or manuscripts.
 
@@ -195,17 +203,18 @@ open their deeper reference libraries only when a figure needs them:
      venues lead with a 1-sentence takeaway.
    - Update color wording verbatim without altering any number or citation;
      rebuild `.docx` and verify XML integrity.
-4. **Mechanical Layout Gate + Visual QA**:
-   - Run the object-level/raster layout gate before final visual inspection to
-     catch `< 6 pt` (APS `< 7.5 pt`) text, canvas/edge clipping, overlapping
-     labels, or truncated bar origins mechanically:
+4. **Mechanical Layout Gate + Tier-2 Contact-Sheet Visual QA**:
+   - Run the object-level/raster layout gate (fails on missing font glyphs by
+     default) and generate the Tier-2 incremental contact sheet (`--sheet`, with
+     optional `--ref` for pairwise checks):
      ```bash
      python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --run-script plot_fig1.py --venue aps
-     python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --png final/Fig*.png --expected-dpi 600
+     python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --png final/Fig*.png --expected-dpi 600 --sheet qa_final/
      ```
-   - Then inspect all 600 DPI PNGs (via a read-only subagent for bulk sets)
-     checking Unicode glyphs, tick/text clearance, dual-y alignment, and tight
-     crops (`get_tightbbox`).
+   - Then dispatch **1 `inherit` read-only subagent** to sweep
+     `qa_final/contact_sheet_*.png` (1 fast pass even when scripts are green)
+     and zoom in ONLY on `qa_final/suspects/*.png` for Unicode glyphs,
+     curve-to-legend occlusion, dual-y alignment, and tight crops.
 
 ---
 

@@ -4,9 +4,9 @@ description: Build or audit single-source academic documents (.tex/.typ/.md -> W
 disable-model-invocation: true
 ---
 
-# `/sci-kit:doc` — Three-Track Single-Source Document Build & Word QA
+# `/science-pub:doc` — Three-Track Single-Source Document Build & Word QA
 
-Execute the `sci-kit` single-source document pipeline for `$ARGUMENTS`. Never convert `PDF -> DOCX`.
+Execute the `science-pub` single-source document pipeline for `$ARGUMENTS`. Never convert `PDF -> DOCX`.
 
 ## Track Selection
 
@@ -14,12 +14,12 @@ Execute the `sci-kit` single-source document pipeline for `$ARGUMENTS`. Never co
 | :--- | :--- | :--- |
 | **Journal manuscript / SM** | `.tex` (`templates/ucas_article.tex` or venue class) | `pan-docx <in.tex> [out.docx] --pdf` (WSL `latexmk` or Windows TeX Live fallback) |
 | **Fast PDF-only derivations / notes** | `.typ` (`templates/ucas_note.typ`) | `typst compile <in.typ> <out.pdf>` |
-| **Advisor-editable Word notes** | `.md` | `pan-docx <in.md> [out.docx] --preset ucas --qa-pages qa/` (or `--preset compact`) |
+| **Advisor-editable Word notes** | `.md` | Draft: `pan-docx <in.md> [out.docx] --preset ucas` (zero COM); Final: `--qa-final qa/` |
 
 ## Standalone QA & Helper Commands
 
-- XML/OMML/table pre-flight gate (`<0.1 s`): `audit-docx-omml <doc.docx>`
-- Real Microsoft Word COM PDF + page PNGs: `word2pdf <in.docx> [out.pdf] --pages qa/ --dpi 130`
+- XML/OMML/table pre-flight gate (`<0.1 s`, draft default): `audit-docx-omml <doc.docx>`
+- Tier-2 final visual QA (single Word COM export → `3×2` contact sheet + `.qa_cache/` diff → `flash` read-only subagent): `pan-docx <in.md> --preset ucas --qa-final qa/` (or `word2pdf <in.docx> out.pdf && audit-visual out.pdf --profile doc --sheet --out-dir qa/`)
 - Bespoke `python-docx` OMML helper (when custom callouts/tracked changes are required): `skills/physics-paper-craft/scripts/omml_helper.py` (default `STIX Two Math`).
 
 If the user asks to inspect or surgically edit an existing `.docx` with tracked changes or comments, also load the `docx` skill.

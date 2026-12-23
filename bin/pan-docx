@@ -7,6 +7,7 @@ UCAS_REF="$SCRIPT_DIR/templates/ucas_reference.docx"
 COMPACT_REF="$SCRIPT_DIR/templates/academic_reference.docx"
 AUDIT_BIN="$SCRIPT_DIR/bin/audit-docx-omml"
 WORD2PDF_BIN="$SCRIPT_DIR/bin/word2pdf"
+AUDIT_VISUAL_BIN="$SCRIPT_DIR/bin/audit-visual"
 
 usage() {
   cat <<'EOF'
@@ -30,8 +31,9 @@ Options:
   --pdf                   Also produce PDF (.tex via latexmk/Win TeX Live; .md via word2pdf)
   --xelatex               Use xelatex engine for --pdf
   --pdflatex              Use pdflatex engine for .tex --pdf
-  --qa-pages <dir>        Render real Word PDF + PNG pages via word2pdf --pages for visual QA
-  --dpi <N>               PNG resolution for --qa-pages (default: 130)
+  --qa-final <dir>        Tier-2 final QA: single word2pdf export -> audit-visual --profile doc --sheet (contact sheet + suspect crops)
+  --qa-pages <dir>        Backwards-compatible alias for --qa-final <dir> (contact sheet + suspect crops; zero full-deck PNG dump)
+  --dpi <N>               Render DPI for --qa-final/--qa-pages contact sheets & suspect crops (default: 130)
   --no-audit              Skip audit-docx-omml mechanical pre-flight check
   -h, --help              Show this help message
 EOF
@@ -125,8 +127,8 @@ while [[ $# -gt 0 ]]; do
       PDF_ENGINE="pdflatex"
       shift
       ;;
-    --qa-pages)
-      [[ $# -ge 2 ]] || { echo "pan-docx: --qa-pages requires a directory" >&2; exit 2; }
+    --qa-final|--qa-pages)
+      [[ $# -ge 2 ]] || { echo "pan-docx: $1 requires a directory" >&2; exit 2; }
       QA_PAGES="$2"
       shift 2
       ;;
@@ -328,5 +330,10 @@ fi
 if [[ -n "$QA_PAGES" ]]; then
   qa_pdf="${QA_PAGES}/$(basename "${OUT_DOCX%.docx}").pdf"
   mkdir -p "$QA_PAGES"
-  "$WORD2PDF_BIN" "$OUT_DOCX" "$qa_pdf" --pages "$QA_PAGES" --dpi "$DPI"
+  "$WORD2PDF_BIN" "$OUT_DOCX" "$qa_pdf"
+  if [[ -x "$AUDIT_VISUAL_BIN" ]]; then
+    "$AUDIT_VISUAL_BIN" "$qa_pdf" --profile doc --sheet --out-dir "$QA_PAGES" --dpi "$DPI"
+  else
+    "$WORD2PDF_BIN" "$OUT_DOCX" "$qa_pdf" --pages "$QA_PAGES" --dpi "$DPI"
+  fi
 fi

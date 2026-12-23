@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Full-stack health check for sci-kit (manifests, portability, CLIs, links, deps, books, tokens).
+"""Full-stack health check for science-pub (manifests, portability, CLIs, links, deps, books, tokens).
 
 Usage:
   python3 scripts/doctor.py --repo-only     # CI / pre-commit safe (no local mounts required)
@@ -97,6 +97,7 @@ def check_python_syntax(doc: Doctor) -> None:
     py_files = [
         REPO_ROOT / "bin/oa-prior-art",
         REPO_ROOT / "bin/audit-submission",
+        REPO_ROOT / "bin/audit-visual",
         REPO_ROOT / "bin/lint-talk-typ",
         REPO_ROOT / "bin/sync-metrics",
         REPO_ROOT / "bin/rev-diff",
@@ -145,7 +146,7 @@ def _has_disable_model_invocation(skill_md: Path) -> bool:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Health check for sci-kit plugin, skills, CLIs, books, and Python deps.")
+    ap = argparse.ArgumentParser(description="Health check for science-pub plugin, skills, CLIs, books, and Python deps.")
     ap.add_argument("--repo-only", action="store_true", help="CI/pre-commit mode: validate manifests, syntax, portability, and repo CLI --help without requiring local mounts.")
     ap.add_argument("--check-win", action="store_true", help="Also verify Windows Miniconda Python packages via winpy/python.exe.")
     args = ap.parse_args()
@@ -153,7 +154,7 @@ def main() -> int:
     doc = Doctor()
 
     # 1. Manifests & owned skill paths
-    owned_skills = ("sci-kit", "physics-paper-craft", "paper-figure-style", "origin-ppt-ole", "research-talk-ppt")
+    owned_skills = ("science-pub", "physics-paper-craft", "paper-figure-style", "origin-ppt-ole", "research-talk-ppt")
     plugin_cmd_skills = ("paper", "figure", "ole", "talk", "doc", "prior-art", "lint", "rebuttal", "review", "doctor")
     all_owned_skills = owned_skills + plugin_cmd_skills
     for rel in ("plugin.json", ".claude-plugin/plugin.json", "dependencies.json"):
@@ -174,7 +175,7 @@ def main() -> int:
     ]
     doc.check(
         not missing_manual_cmd,
-        f"Plugin /sci-kit:<cmd> manual-only ({len(plugin_cmd_skills) - len(missing_manual_cmd)}/{len(plugin_cmd_skills)})",
+        f"Plugin /science-pub:<cmd> manual-only ({len(plugin_cmd_skills) - len(missing_manual_cmd)}/{len(plugin_cmd_skills)})",
         ("missing disable-model-invocation: " + ", ".join(missing_manual_cmd)) if missing_manual_cmd else "all zero-context-load",
     )
 
@@ -187,6 +188,7 @@ def main() -> int:
     smoke_cmds = [
         ("oa-prior-art --help", ["python3", str(REPO_ROOT / "bin/oa-prior-art"), "--help"]),
         ("audit-submission --help", ["python3", str(REPO_ROOT / "bin/audit-submission"), "--help"]),
+        ("audit-visual --help", ["python3", str(REPO_ROOT / "bin/audit-visual"), "--help"]),
         ("lint-talk-typ --help", ["python3", str(REPO_ROOT / "bin/lint-talk-typ"), "--help"]),
         ("sync-metrics --help", ["python3", str(REPO_ROOT / "bin/sync-metrics"), "--help"]),
         ("rev-diff --help", ["python3", str(REPO_ROOT / "bin/rev-diff"), "--help"]),
@@ -220,7 +222,7 @@ def main() -> int:
         return 1 if doc.fail > 0 else 0
 
     # 4. Plugin mount & owned skill symlinks + no duplicate dirs in ~/.gemini/config/skills
-    plug = HOME / ".gemini/config/plugins/sci-kit"
+    plug = HOME / ".gemini/config/plugins/science-pub"
     doc.check(plug.is_symlink() and plug.resolve() == REPO_ROOT.resolve(), "Antigravity plugin mount", str(plug))
 
     for s in owned_skills:
@@ -238,7 +240,7 @@ def main() -> int:
     ]
     doc.check(
         not shadowed_cmds,
-        f"Plugin /sci-kit:<cmd> unshadowed ({len(plugin_cmd_skills) - len(shadowed_cmds)}/{len(plugin_cmd_skills)})",
+        f"Plugin /science-pub:<cmd> unshadowed ({len(plugin_cmd_skills) - len(shadowed_cmds)}/{len(plugin_cmd_skills)})",
         ("shadowed by standalone skill: " + ", ".join(shadowed_cmds)) if shadowed_cmds else "all plugin-namespaced",
     )
 
@@ -272,7 +274,7 @@ def main() -> int:
         doc.check(res.returncode == 0, "ppt-master attribution_guard.py", "OK" if res.returncode == 0 else res.stderr.strip()[:120])
 
     # 6. Local CLI symlinks
-    for cli in ("oa-prior-art", "lint-manuscript", "lint-talk-typ", "sync-metrics", "rev-diff", "word2pdf", "audit-docx-omml", "pan-docx", "audit-submission"):
+    for cli in ("oa-prior-art", "lint-manuscript", "lint-talk-typ", "sync-metrics", "rev-diff", "word2pdf", "audit-docx-omml", "pan-docx", "audit-submission", "audit-visual"):
         lp = HOME / ".local/bin" / cli
         doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
 
