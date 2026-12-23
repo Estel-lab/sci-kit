@@ -1,15 +1,15 @@
 ---
 name: paper-figure-style
 description: >-
-  Primary scientific data-figure design, composition, and visual-styling
-  workflow: (1) architecture & panel-layout design with SPEC-first chart-form
-  selection, panel pruning, Rougier GridSpec layout, and Round-1 grayscale HTML
-  comparison; (2) exact hex palette extraction, CVD/grayscale/semantic audit,
-  and Round-2 HTML palette comparison on the locked architecture; (3) final
-  600 DPI/vector exports synchronized with manuscript/caption color wording.
-  Use for designing, restructuring, restyling, or auditing scientific paper
-  figures. Hands off native `.opju` rebuild to `origin-publication-figures` and
-  live PowerPoint Origin OLE embedding to `origin-ppt-ole`.
+  科研数据图设计、构图重构、配色选型与终图审计主工作流 (scientific paper figures,
+  architecture, palette, 600 DPI export). Enforces a mandatory two-round HTML
+  funnel—never skip straight to final figures: (1) Round-1 grayscale
+  architecture HTML (SPEC-first chart-form diversity, panel pruning, Rougier
+  GridSpec); (2) Round-2 palette HTML on the locked architecture (hex
+  extraction + CVD/grayscale/semantic audit); (3) 600 DPI/vector exports +
+  `audit_figure_layout.py` + manuscript/caption color sync. Hands off native
+  `.opju` rebuild to `origin-publication-figures` and live PowerPoint Origin OLE
+  to `origin-ppt-ole`.
 ---
 
 # Paper Figure Architecture, Styling & Manuscript Sync
@@ -21,7 +21,10 @@ then iterate palettes on that locked architecture (**Round-2 HTML**), then
 export print-ready finals and synchronize manuscript wording.
 
 Every stage can be entered standalone when an earlier gate is already locked
-(e.g., jump straight to Stage 2 if panel architecture is frozen).
+(e.g., jump straight to Stage 2 if panel architecture is frozen). Before
+writing code or rendering any gallery, briefly state the **3–5 line `sci-kit`
+execution path & rationale** (entry stage, Round-1/Round-2 gates, WSL Python
+runtime, and user sign-off checkpoints).
 
 ---
 
@@ -51,8 +54,9 @@ open their deeper reference libraries only when a figure needs them:
 
 ## WSL ↔ Windows Python Runtime Pointer
 
-- **Pure-stdlib scripts** (`extract_palette.py`, `build_style_gallery.py`, `lint-manuscript`): run directly with WSL `python3`.
-- **Plotting & `.docx` generation** (`matplotlib`, `numpy`, `python-docx`): run with `winpy <script.py>` (or `/mnt/c/Users/<user>/miniconda3/python.exe <script> < /dev/null`) when WSL lacks those packages.
+- **Pure-stdlib scripts** (`extract_palette.py`, `build_style_gallery.py`, `lint-manuscript`, `lint-talk-typ`): run with WSL `python3`.
+- **Plotting, PIL cropping, figure layout auditing & `.docx` generation** (`matplotlib`, `numpy`, `PIL`, `python-docx`, `audit_figure_layout.py`): run directly with WSL `~/miniconda3/bin/python3` (faster, native Linux paths/symlinks, zero UNC translation). Note: in restricted sandboxes `~/miniconda3` and `~/.agents/skills/` may be hidden from shell `ls` even though `read_file` sees them—invoke `~/miniconda3/bin/python3` directly outside the sandbox instead of falling back to Windows `python.exe`.
+- **Windows Python (`winpy` / `python.exe`)**: reserve strictly for Windows COM automation (`origin-ppt-ole`, `origin-publication-figures`, `word2pdf`).
 
 ---
 

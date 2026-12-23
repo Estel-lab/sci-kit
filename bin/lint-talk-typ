@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Deterministic pre-flight linter for Typst/Touying research talk decks and figure crops.
+
+Catches mechanical mistakes in <0.1 s before `typst compile` and visual QA:
+  - TYP-MARKDOWN-BOLD       : Markdown `**bold**` syntax (Typst uses single `*bold*`)
+  - TYP-MATH-BACKSLASH-SPACE: `\\ ` inside `$...$` math (Typst treats `\\` as a linebreak; use `thin`)
+  - TYP-ASCII-SUBSCRIPT     : Bare ASCII subscripts like `F_M2a`, `Var_fl`, `eta_Kane` outside math/code
+  - TYP-MISSING-IMAGE       : Broken `#image("...")` paths relative to `--root` or the `.typ` file
+  - TYP-FORBIDDEN-TERM      : Optional banned/negative/engineering terms (`--forbid` / `--forbid-preset`)
+  - CROP-EDGE-BLEED         : Optional non-white ink touching the cut border of cropped PNGs (`--check-crops`)
+
+Usage:
+  lint-talk-typ talk.typ [--root .] [--forbid-preset prl-physics] [--forbid "foo,bar"]
+  lint-talk-typ talk.typ --check-crops assets/crop_*.png [--json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+PRESETS: dict[str, list[str]] = {
+    "prl-physics": [
+        "Policy A3",
+        "DBL_TRUE_MIN",
+        "惨败",
+        "盲点",
+        "失忆",
+        "捣乱",
+        "挑刺",
+        "反打",
+        "虚高",
+        "推翻共识",
+    ],
+}
+
+# Match `$...$` inline/display math spans (non-escaped `$`)
+MATH_SPAN_RE = re.compile(r"(?<!\\)\$(.+?)(?<!\\)\$", re.DOTALL)
+CODE_SPAN_RE = re.compile(r"`[^`]+`")
+IMAGE_CALL_RE = re.compile(r'#?image\(\s*"([^"]+)"')
+MD_BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
+# Bare ASCII physics subscript tokens outside math/code/paths (e.g. F_M2a, Var_fl, eta_Kane, ρ_1, η_Kane)
+ASCII_SUB_RE = re.compile(
+    r"(?<![A-Za-z0-9_./\\-])("
+    r"(?:F|M|Var|Cov|rho|eta|gamma|alpha|beta|kappa|tau|E|d|ρ|η|γ|α|β|κ|ℓ)"
+    r"_[A-Za-z0-9θ]+)"
+    r"(?![A-Za-z0-9_./\\-])"
+)
+
+
+def _strip_comments_and_code(line: str) -> str:
+    # Remove Typst line comments `// ...` (not inside `://`)
+    m = re.search(r"(?<!:)//.*$", line)
+    if m:
+        line = line[: m.start()]
+    return line
+
+
+def lint_typst_text(
+    text: str,
+    source_path: Path | None = None,
+    root_dir: Path | None = None,
+    forbid_terms: list[str] | None = None,
+) -> dict[str, Any]:
+    findings: list[dict[str, Any]] = []
+    lines = text.splitlines()
+
+    for lineno, raw_line in enumerate(lines, start=1):
+        line = _strip_comments_and_code(raw_line)
+        if not line.strip():
+            continue
+
+        # 1. Markdown **bold** outside code spans
+        no_code = CODE_SPAN_RE.sub(" ", line)
+        no_math_no_code = MATH_SPAN_RE.sub(" ", no_code)
+        for m in MD_BOLD_RE.finditer(no_math_no_code):
+            findings.append({
+                "severity": "FAIL",
+                "rule": "TYP-MARKDOWN-BOLD",
+                "line": lineno,
+                "message": f"Markdown double-star `{m.group(0)[:32]}` in Typst; use single `*...*` for bold.",
+            })
+
+        # 2. `\ ` inside Typst math spans (Typst treats `\` + space as forced line break)
+        for mm in MATH_SPAN_RE.finditer(no_code):
+            math_body = mm.group(1)
+            # Exclude `\\` (already a newline) and escaped symbols like `\/`, `\|`
+            if re.search(r"(?<!\\)\\ ", math_body):
+                findings.append({
+                    "severity": "FAIL",
+                    "rule": "TYP-MATH-BACKSLASH-SPACE",
+                    "line": lineno,
+                    "message": f"Backslash-space `\\ ` inside Typst math `${math_body[:40]}...$` inserts a line break; use `thin` instead.",
+                })
+
+        # 3. Bare ASCII physics subscripts outside math, code spans, and image/file strings
+        no_strings = re.sub(r'"[^"]*"', lambda sm: " " if ("/" in sm.group(0) or "." in sm.group(0)) else sm.group(0), no_math_no_code)
+        for sm in ASCII_SUB_RE.finditer(no_strings):
+            tok = sm.group(1)
+            # Skip Typst named arguments / function names like `fit:` or `label:`
+            after = no_strings[sm.end() : sm.end() + 2]
+            if after.startswith(":") or after.startswith("("):
+                continue
+            findings.append({
+                "severity": "WARN",
+                "rule": "TYP-ASCII-SUBSCRIPT",
+                "line": lineno,
+                "message": f"Bare ASCII subscript `{tok}` outside math mode; use `$...$` or `#sub[...]`.",
+            })
+
+        # 4. Image path resolution check
+        if source_path is not None:
+            for im in IMAGE_CALL_RE.finditer(line):
+                rel = im.group(1)
+                if rel.startswith("/"):
+                    base = root_dir if root_dir is not None else source_path.parent
+                    candidate = base / rel.lstrip("/")
+                else:
+                    candidate = source_path.parent / rel
+                if not candidate.is_file():
+                    findings.append({
+                        "severity": "FAIL",
+                        "rule": "TYP-MISSING-IMAGE",
+                        "line": lineno,
+                        "message": f"Referenced image not found: `{rel}` (resolved `{candidate}`).",
+                    })
+
+        # 5. Forbidden terms
+        if forbid_terms:
+            for term in forbid_terms:
+                if term and term in line:
+                    findings.append({
+                        "severity": "FAIL",
+                        "rule": "TYP-FORBIDDEN-TERM",
+                        "line": lineno,
+                        "message": f"Forbidden term `{term}` detected.",
+                    })
+
+    counts = {
+        "FAIL": sum(1 for f in findings if f["severity"] == "FAIL"),
+        "WARN": sum(1 for f in findings if f["severity"] == "WARN"),
+    }
+    return {
+        "verdict": "FAIL" if counts["FAIL"] > 0 else "PASS",
+        "counts": counts,
+        "findings": findings,
+    }
+
+
+def check_crop_edge_bleed(paths: list[Path], border_px: int = 2, ink_thresh: int = 215, min_dark_ratio: float = 0.008) -> list[dict[str, Any]]:
+    """Flag dark ink pixels touching the outermost `border_px` strip of cropped PNGs."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return [{
+            "severity": "WARN",
+            "rule": "CROP-CHECK-SKIPPED",
+            "line": 0,
+            "message": "Pillow (PIL) not installed in current Python; run with ~/miniconda3/bin/python3 for crop edge-bleed checks.",
+        }]
+
+    findings: list[dict[str, Any]] = []
+    for p in paths:
+        if not p.is_file():
+            findings.append({
+                "severity": "FAIL",
+                "rule": "CROP-FILE-MISSING",
+                "line": 0,
+                "message": f"Crop file not found: {p}",
+            })
+            continue
+        im = Image.open(p).convert("L")
+        w, h = im.size
+        px = im.load()
+        if w < 10 or h < 10:
+            continue
+        edges = {
+            "top": [(x, y) for y in range(min(border_px, h)) for x in range(w)],
+            "bottom": [(x, y) for y in range(max(0, h - border_px), h) for x in range(w)],
+            "left": [(x, y) for x in range(min(border_px, w)) for y in range(h)],
+            "right": [(x, y) for x in range(max(0, w - border_px), w) for y in range(h)],
+        }
+        for side, coords in edges.items():
+            dark = sum(1 for (x, y) in coords if px[x, y] < ink_thresh)
+            ratio = dark / max(1, len(coords))
+            if ratio >= min_dark_ratio:
+                findings.append({
+                    "severity": "WARN",
+                    "rule": "CROP-EDGE-BLEED",
+                    "line": 0,
+                    "message": f"{p.name}: dark ink ({ratio*100:.1f}%) touches `{side}` edge ({border_px} px strip) — verify crop margin.",
+                })
+    return findings
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Pre-flight linter for Typst/Touying slides and cropped figure assets.")
+    ap.add_argument("typ_file", type=Path, help="Path to `.typ` presentation file")
+    ap.add_argument("--root", type=Path, default=None, help="Typst project `--root` directory for leading-`/` image paths")
+    ap.add_argument("--forbid", default="", help="Comma-separated forbidden terms")
+    ap.add_argument("--forbid-preset", choices=sorted(PRESETS.keys()), default=None, help="Built-in forbidden term preset")
+    ap.add_argument("--check-crops", nargs="*", default=[], help="Optional cropped PNG files to check for edge-bleed ink")
+    ap.add_argument("--strict", action="store_true", help="Treat WARN findings as non-zero exit")
+    ap.add_argument("--json", action="store_true", help="Emit JSON output")
+    args = ap.parse_args(argv)
+
+    if not args.typ_file.is_file():
+        print(f"Error: file not found: {args.typ_file}", file=sys.stderr)
+        return 2
+
+    terms: list[str] = []
+    if args.forbid_preset:
+        terms.extend(PRESETS[args.forbid_preset])
+    if args.forbid:
+        terms.extend([t.strip() for t in args.forbid.split(",") if t.strip()])
+
+    rep = lint_typst_text(
+        args.typ_file.read_text(encoding="utf-8"),
+        source_path=args.typ_file.resolve(),
+        root_dir=args.root.resolve() if args.root else None,
+        forbid_terms=terms,
+    )
+    if args.check_crops:
+        crop_findings = check_crop_edge_bleed([Path(c) for c in args.check_crops])
+        rep["findings"].extend(crop_findings)
+        rep["counts"]["FAIL"] = sum(1 for f in rep["findings"] if f["severity"] == "FAIL")
+        rep["counts"]["WARN"] = sum(1 for f in rep["findings"] if f["severity"] == "WARN")
+        rep["verdict"] = "FAIL" if rep["counts"]["FAIL"] > 0 else "PASS"
+
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(f"[{rep['verdict']}] {args.typ_file} (FAIL={rep['counts']['FAIL']}, WARN={rep['counts']['WARN']})")
+        for f in rep["findings"]:
+            loc = f"L{f['line']} " if f["line"] else ""
+            print(f"  - [{f['severity']}] {loc}{f['rule']}: {f['message']}")
+
+    if rep["counts"]["FAIL"] > 0 or (args.strict and rep["counts"]["WARN"] > 0):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

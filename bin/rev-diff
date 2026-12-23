@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Revision diff & advisor Word-comment extractor for scientific manuscripts.
+
+Subcommands:
+  1. `rev-diff docx-comments <annotated.docx> -o <rr_tracker.csv>`
+     Pure-stdlib OOXML extractor reading `word/comments.xml` + anchored passages
+     from `word/document.xml`, exporting directly into the CSV tracker schema
+     consumed by `audit_rebuttal.py` (`/sci-kit:rebuttal`).
+
+  2. `rev-diff tex <old.tex> <new.tex> -o <diff.tex> [--pdf]`
+     Wraps `latexdiff` to generate red/blue tracked-changes LaTeX diff (and
+     optional PDF via `latexmk`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+TRACKER_COLUMNS = [
+    "id",
+    "reviewer",
+    "severity",
+    "summary",
+    "action",
+    "manuscript_locator",
+    "status",
+    "notes",
+]
+
+
+def _extract_anchored_quotes(doc_xml: bytes) -> dict[str, str]:
+    """Map comment ID -> quoted text between commentRangeStart and commentRangeEnd."""
+    root = ET.fromstring(doc_xml)
+    active: set[str] = set()
+    buf: dict[str, list[str]] = {}
+    for elem in root.iter():
+        tag = elem.tag
+        if tag == f"{W_NS}commentRangeStart":
+            cid = elem.attrib.get(f"{W_NS}id", "")
+            if cid:
+                active.add(cid)
+                buf.setdefault(cid, [])
+        elif tag == f"{W_NS}commentRangeEnd":
+            cid = elem.attrib.get(f"{W_NS}id", "")
+            active.discard(cid)
+        elif tag == f"{W_NS}t" and elem.text and active:
+            for cid in active:
+                buf[cid].append(elem.text)
+    return {cid: "".join(parts).strip() for cid, parts in buf.items()}
+
+
+def extract_docx_comments(docx_path: Path) -> list[dict[str, str]]:
+    if not docx_path.is_file():
+        raise FileNotFoundError(f"DOCX not found: {docx_path}")
+    rows: list[dict[str, str]] = []
+    with zipfile.ZipFile(docx_path, "r") as zf:
+        names = set(zf.namelist())
+        if "word/comments.xml" not in names:
+            return rows
+        quotes = _extract_anchored_quotes(zf.read("word/document.xml")) if "word/document.xml" in names else {}
+        croot = ET.fromstring(zf.read("word/comments.xml"))
+        author_idx: dict[str, int] = {}
+        author_count: dict[str, int] = {}
+        for c in croot.findall(f".//{W_NS}comment"):
+            cid = c.attrib.get(f"{W_NS}id", "")
+            author = (c.attrib.get(f"{W_NS}author", "") or "Reviewer").strip()
+            date = (c.attrib.get(f"{W_NS}date", "") or "")[:10]
+            text = " ".join("".join(p.itertext()).strip() for p in c.findall(f".//{W_NS}p") if "".join(p.itertext()).strip())
+            if not text:
+                continue
+            if author not in author_idx:
+                author_idx[author] = len(author_idx) + 1
+            author_count[author] = author_count.get(author, 0) + 1
+            item_id = f"R{author_idx[author]}-C{author_count[author]}"
+            quote = quotes.get(cid, "")
+            sev = "minor" if any(k in text.lower() for k in ("typo", "minor", "format", "spelling", "字", "格式")) else "major"
+            note_parts = []
+            if date:
+                note_parts.append(f"date={date}")
+            if quote:
+                note_parts.append(f"quote=\"{quote[:120]}\"")
+            rows.append({
+                "id": item_id,
+                "reviewer": author,
+                "severity": sev,
+                "summary": text,
+                "action": "",
+                "manuscript_locator": "",
+                "status": "open",
+                "notes": "; ".join(note_parts),
+            })
+    return rows
+
+
+def write_tracker_csv(rows: list[dict[str, str]], out_csv: Path) -> None:
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    with out_csv.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=TRACKER_COLUMNS)
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: r.get(k, "") for k in TRACKER_COLUMNS})
+
+
+def run_latexdiff(old_tex: Path, new_tex: Path, out_tex: Path, build_pdf: bool = False) -> int:
+    ld = shutil.which("latexdiff")
+    if ld is None:
+        print("Error: `latexdiff` not found on PATH (install texlive-extra-utils / latexdiff).", file=sys.stderr)
+        return 2
+    if not old_tex.is_file() or not new_tex.is_file():
+        print("Error: both old.tex and new.tex must exist.", file=sys.stderr)
+        return 2
+    out_tex.parent.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run([ld, "--flatten", str(old_tex), str(new_tex)], capture_output=True, text=True)
+    if res.returncode != 0:
+        print(res.stderr, file=sys.stderr)
+        return res.returncode
+    out_tex.write_text(res.stdout, encoding="utf-8")
+    print(f"[OK] Generated LaTeX diff -> {out_tex}")
+    if build_pdf:
+        lmk = shutil.which("latexmk")
+        if lmk is None:
+            print("Warning: `latexmk` not found; skipped PDF build.", file=sys.stderr)
+            return 0
+        r2 = subprocess.run(
+            [lmk, "-pdf", "-interaction=nonstopmode", f"-outdir={out_tex.parent}", str(out_tex)],
+            capture_output=True,
+            text=True,
+        )
+        if r2.returncode != 0:
+            print(r2.stderr[-1000:], file=sys.stderr)
+            return r2.returncode
+        print(f"[OK] Built diff PDF -> {out_tex.with_suffix('.pdf')}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Extract Word review comments into R&R CSV or build red/blue latexdiff.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_dc = sub.add_parser("docx-comments", help="Extract Word comments.xml into audit_rebuttal.py CSV tracker")
+    p_dc.add_argument("docx_file", type=Path, help="Annotated .docx with reviewer/advisor comments")
+    p_dc.add_argument("-o", "--out", type=Path, required=True, help="Output rr_tracker.csv path")
+
+    p_tx = sub.add_parser("tex", help="Generate red/blue tracked-changes LaTeX diff via latexdiff")
+    p_tx.add_argument("old_tex", type=Path)
+    p_tx.add_argument("new_tex", type=Path)
+    p_tx.add_argument("-o", "--out", type=Path, required=True, help="Output diff.tex path")
+    p_tx.add_argument("--pdf", action="store_true", help="Also compile diff.tex with latexmk")
+
+    args = ap.parse_args(argv)
+    if args.cmd == "docx-comments":
+        rows = extract_docx_comments(args.docx_file)
+        write_tracker_csv(rows, args.out)
+        print(f"[OK] Extracted {len(rows)} comment(s) from {args.docx_file.name} -> {args.out}")
+        return 0
+    return run_latexdiff(args.old_tex, args.new_tex, args.out, build_pdf=args.pdf)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

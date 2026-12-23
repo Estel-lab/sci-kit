@@ -44,17 +44,21 @@ Type `/sci-kit` in Antigravity CLI or Claude Code to autocomplete these plugin-n
   - `audit-docx-omml <doc.docx>` — `<0.1 s` pure-stdlib XML/OMML/table pre-flight gate (empty `<m:d>`, leaked `text`/raw LaTeX, collapsed `<m:groupChr>`, solid shading, ZIP dir entries).
   - `word2pdf <in.docx> [out.pdf] [--pages <dir>] [--dpi 130]` — real Windows Microsoft Word COM (`FileFormat=17`) PDF export + optional `pdftoppm` PNG rendering for visual QA.
   - **Three-track authoring dispatch**:
-    - Journal manuscripts / SM (PRL, SST, IEEE) → `.tex` single source (`templates/ucas_article.tex` or venue class) + `pan-docx --pdf`
+    - Journal manuscripts / SM (PRL, SST, IEEE) → `.tex` single source (`templates/revtex_prl_4page.tex` or `templates/ucas_article.tex`) + `sync-metrics` + `pan-docx --pdf`
     - PDF-only Chinese derivations / lab reports → Typst `.typ` (`templates/ucas_note.typ`, `typst compile` in ~0.03 s)
     - Advisor-editable Word notes / outlines → `.md` + `pan-docx --preset ucas --qa-pages qa/`
   - Bespoke `python-docx` OMML helper (when custom callout cards/tracked changes are required): `skills/physics-paper-craft/scripts/omml_helper.py` (default `STIX Two Math`).
+  - **Single-source numeric binding & revision loop**:
+    - `sync-metrics metrics.json --emit-tex metrics.tex --emit-typ metrics.typ --verify draft.md talk.typ` (zero-drift LaTeX/Typst metric macros + stale-value check)
+    - `rev-diff docx-comments reviewed.docx -o rr_tracker.csv` (extract advisor Word comments directly into `audit_rebuttal.py` CSV) / `rev-diff tex old.tex new.tex -o diff.tex --pdf` (`latexdiff` wrapper)
 - **4-source prior-art, BibTeX export & `.bib` verification**:
   - `oa-prior-art --source all --search "..." --year-from 2020 --n 6` (OpenAlex + Crossref + arXiv + NASA ADS)
   - `oa-prior-art --doi <doi> --bibtex` (authoritative DOI lookup & ready-to-paste BibTeX)
   - `oa-prior-art --verify-bib refs.bib --bib-report bib_audit.md` (anti-hallucination BibTeX audit)
 - **Unified manuscript, submission-package & physics-craft lint**:
-  - `audit-submission <manuscript.tex|md> [--bib refs.bib] [--min-dpi 300]` (two-way `\cite`↔`.bib`, `\ref`↔`\label`, figure existence/DPI, acronym first-use, placeholder gate)
+  - `audit-submission <manuscript.tex|md> [--bib refs.bib] [--min-dpi 300] [--venue prl] [--symbol-map symbols.json]` (two-way `\cite`↔`.bib`, `\ref`↔`\label`, figure existence/DPI, acronym first-use, placeholder gate, APS PRL 3750-word/600-char budget & symbol-collision checks)
   - `lint-manuscript <draft.md|tex>` (`prose_audit` + placeholder gate + Vale + ChkTeX)
+  - `lint-talk-typ <talk.typ> [--root .] [--forbid-preset prl-physics] [--check-crops ...]` (`<0.1 s` Typst/Touying pre-flight gate: Markdown `**`, math `\ `, bare ASCII subscripts, missing images, crop edge-bleed)
   - `python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft.md> [--check-uncited]`
   - `python3 ~/.agents/skills/physics-paper-craft/scripts/audit_rebuttal.py --audit --tracker rr_tracker.csv --response response.md --manuscript revised.tex`
 - **Full-stack bundle health check**:
@@ -85,6 +89,7 @@ Type `/sci-kit` in Antigravity CLI or Claude Code to autocomplete these plugin-n
 
 ## Quick Dispatch Rule
 
-When the user invokes `/sci-kit <task>`:
-1. Pick the minimal 1–2 skills/CLIs above that own the task.
-2. Read the selected skill's `SKILL.md` (or tell the user the exact `/manual-skill` name if a manual skill is needed) and execute directly without loading unrelated skills.
+When the user invokes `/sci-kit <task>` (or starts any paper-writing, figure-design, or research-talk task):
+1. Pick the minimal 1–2 skills/CLIs above that own the task and read the selected skill's `SKILL.md` (or tell the user the exact `/manual-skill` name if a manual skill is needed).
+2. **Proactively brief the user in 3–5 lines before editing or rendering**: state the chosen `sci-kit` skill/route (e.g., `.tex` vs `.md` + `pan-docx`, Round-1/Round-2 HTML funnel, Route A `Typst + Touying` vs Route B `/ppt-master`), the staged execution path and design rationale, the deterministic QA gates that will run, and which decision points require user sign-off.
+3. Execute directly without loading unrelated skills once the path is clear or confirmed.

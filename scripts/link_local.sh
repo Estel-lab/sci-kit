@@ -33,7 +33,7 @@ done
 
 # 4. Local CLI symlinks
 mkdir -p "$HOME/.local/bin"
-for cli in oa-prior-art lint-manuscript word2pdf audit-docx-omml pan-docx audit-submission; do
+for cli in oa-prior-art lint-manuscript lint-talk-typ sync-metrics rev-diff word2pdf audit-docx-omml pan-docx audit-submission; do
   chmod +x "$REPO_ROOT/bin/$cli"
   ln -sfn "$REPO_ROOT/bin/$cli" "$HOME/.local/bin/$cli"
 done
@@ -44,4 +44,4 @@ if [[ -d "$REPO_ROOT/.githooks" && -d "$REPO_ROOT/.git" ]]; then
   git -C "$REPO_ROOT" config core.hooksPath .githooks
 fi
 
-echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit (5 core skills + 10 /sci-kit:<cmd> subcommands), linked 5 shared skills + 6 CLIs, and enabled .githooks."
+echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit (5 core skills + 10 /sci-kit:<cmd> subcommands), linked 5 shared skills + 9 CLIs, and enabled .githooks."

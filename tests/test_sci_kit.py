@@ -596,5 +596,177 @@ class TestAuditSubmissionAndRebuttal(unittest.TestCase):
             self.assertEqual(rep_good["verdict"], "PASS", rep_good["findings"])
 
 
+class TestLintTalkTyp(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("lint_talk_typ_mod", REPO_ROOT / "bin/lint-talk-typ")
+
+    def test_catches_markdown_bold_math_linebreak_ascii_sub_missing_image_and_forbid(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "ok.png").write_bytes(TINY_PNG)
+            dirty = (
+                "Some **markdown bold** and bare F_M2a outside math.\n"
+                "Broken math $W = 1.4\\ \\mu$ and Policy A3 leak.\n"
+                '#image("missing.png")\n'
+            )
+            rep = self.mod.lint_typst_text(
+                dirty,
+                source_path=d / "talk.typ",
+                root_dir=d,
+                forbid_terms=self.mod.PRESETS["prl-physics"],
+            )
+            rules = {f["rule"] for f in rep["findings"]}
+            self.assertEqual(rep["verdict"], "FAIL")
+            self.assertIn("TYP-MARKDOWN-BOLD", rules)
+            self.assertIn("TYP-MATH-BACKSLASH-SPACE", rules)
+            self.assertIn("TYP-ASCII-SUBSCRIPT", rules)
+            self.assertIn("TYP-MISSING-IMAGE", rules)
+            self.assertIn("TYP-FORBIDDEN-TERM", rules)
+
+            clean = (
+                "Some *Typst bold* and clean $F_(\"M2a\") approx 1.13 thin \"sl\"$.\n"
+                '#image("ok.png")\n'
+            )
+            rep_ok = self.mod.lint_typst_text(
+                clean,
+                source_path=d / "talk.typ",
+                root_dir=d,
+                forbid_terms=self.mod.PRESETS["prl-physics"],
+            )
+            self.assertEqual(rep_ok["verdict"], "PASS", rep_ok["findings"])
+            self.assertEqual(rep_ok["counts"]["WARN"], 0, rep_ok["findings"])
+
+
+class TestSyncMetricsRevDiffAndPrlGates(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.sm_mod = _load_module("sync_metrics_mod", REPO_ROOT / "bin/sync-metrics")
+        cls.rd_mod = _load_module("rev_diff_mod", REPO_ROOT / "bin/rev-diff")
+        cls.sub_mod = _load_module("audit_submission_mod2", REPO_ROOT / "bin/audit-submission")
+        cls.fig_mod = _load_module(
+            "audit_figure_layout_mod2",
+            REPO_ROOT / "skills/paper-figure-style/scripts/audit_figure_layout.py",
+        )
+
+    def test_sync_metrics_emits_tex_typ_and_catches_stale_values(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            raw = {
+                "max_dl_pct": "0.84%",
+                "cont_mc": {"n_cases": 16},
+                "_deprecated": {"6/6 cases": "Updated to 16 cases"},
+                "_required_keys": ["max_dl_pct", "cont_mc_n_cases"],
+            }
+            flat = self.sm_mod.flatten_metrics(raw)
+            tex = self.sm_mod.render_tex(flat, "metrics.json")
+            typ = self.sm_mod.render_typ(flat, "metrics.json")
+            self.assertIn(r"\newcommand{\MetricMaxDlPct}{0.84\%}", tex)
+            self.assertIn('#let m-max-dl-pct = "0.84%"', typ)
+
+            bad_doc = d / "bad.md"
+            bad_doc.write_text("We ran 6/6 cases only.\n", encoding="utf-8")
+            rep_bad = self.sm_mod.verify_documents(raw, flat, [bad_doc])
+            bad_rules = {f["rule"] for f in rep_bad["findings"]}
+            self.assertEqual(rep_bad["verdict"], "FAIL")
+            self.assertIn("METRICS-STALE-VALUE", bad_rules)
+            self.assertIn("METRICS-REQUIRED-ABSENT", bad_rules)
+
+            good_doc = d / "good.md"
+            good_doc.write_text("All 16 cases agree within 0.84%.\n", encoding="utf-8")
+            rep_good = self.sm_mod.verify_documents(raw, flat, [good_doc])
+            self.assertEqual(rep_good["verdict"], "PASS", rep_good["findings"])
+
+    def test_rev_diff_extracts_docx_comments_to_rebuttal_csv(self) -> None:
+        import zipfile
+
+        doc_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            '<w:p><w:commentRangeStart w:id="1"/><w:r><w:t>renewal floor 1.13</w:t></w:r><w:commentRangeEnd w:id="1"/></w:p>'
+            '</w:body></w:document>'
+        )
+        comments_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:comment w:id="1" w:author="Advisor" w:date="2026-12-23T10:00:00Z">'
+            '<w:p><w:r><w:t>Clarify uniform-field assumption here.</w:t></w:r></w:p>'
+            '</w:comment></w:comments>'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            docx_p = d / "reviewed.docx"
+            with zipfile.ZipFile(docx_p, "w") as zf:
+                zf.writestr("word/document.xml", doc_xml)
+                zf.writestr("word/comments.xml", comments_xml)
+            rows = self.rd_mod.extract_docx_comments(docx_p)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["id"], "R1-C1")
+            self.assertEqual(rows[0]["reviewer"], "Advisor")
+            self.assertIn("renewal floor 1.13", rows[0]["notes"])
+            out_csv = d / "rr_tracker.csv"
+            self.rd_mod.write_tracker_csv(rows, out_csv)
+            self.assertIn("Clarify uniform-field assumption", out_csv.read_text(encoding="utf-8"))
+
+    def test_audit_submission_prl_budget_and_symbol_collision(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            sym_p = d / "symbols.json"
+            sym_p.write_text(
+                json.dumps({
+                    "rules": [{
+                        "name": "field-vs-enf",
+                        "pattern": r"P_\{\\mathrm\{POP\}\}\s*/\s*F\^2",
+                        "hint": "Use \\mathcal{E} for electric field, not F.",
+                    }]
+                }),
+                encoding="utf-8",
+            )
+            bib_p = d / "refs.bib"
+            bib_p.write_text("@article{ref1, title={T}, author={A}, year={2024}}\n", encoding="utf-8")
+            tex_p = d / "prl.tex"
+            long_abs = "word " * 140  # ~700 chars > 600 PRL limit
+            tex_p.write_text(
+                "\\documentclass{revtex4-2}\n\\begin{document}\n"
+                f"\\begin{{abstract}}{long_abs}\\end{{abstract}}\n"
+                "See \\cite{ref1} with $\\eta \\propto P_{\\mathrm{POP}} / F^2$.\n"
+                "\\bibliography{refs}\n\\end{document}\n",
+                encoding="utf-8",
+            )
+            rep = self.sub_mod.audit_submission(tex_p, venue="prl", symbol_map=sym_p)
+            rules = {f["rule"] for f in rep["findings"]}
+            self.assertEqual(rep["verdict"], "FAIL")
+            self.assertIn("PRL-ABSTRACT-TOO-LONG", rules)
+            self.assertIn("SYMBOL-COLLISION", rules)
+            self.assertIn("prl_budget", rep["stats"])
+
+    def test_figure_gate_fail_on_missing_glyph_warning(self) -> None:
+        try:
+            import matplotlib  # noqa: F401
+        except Exception:
+            self.skipTest("matplotlib not installed")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            script = d / "missing_glyph.py"
+            out_png = d / "out.png"
+            # Trigger a deterministic missing-glyph warning by requesting CJK chars absent from DejaVu Sans
+            script.write_text(
+                "import matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\n"
+                "matplotlib.rcParams['font.family'] = 'DejaVu Sans'\n"
+                "fig, ax = plt.subplots(figsize=(3.5, 2.5))\n"
+                "ax.plot([0, 1], [0, 1])\n"
+                "ax.set_xlabel('Missing CJK: 缺字形', fontsize=8)\n"
+                "ax.set_ylabel('Value', fontsize=8)\n"
+                f"fig.savefig(r'{out_png}', dpi=150)\n"
+                "plt.close(fig)\n",
+                encoding="utf-8",
+            )
+            reps = self.fig_mod.run_script_with_gate(script, min_font_pt=7.0, fail_on_font_warning=True)
+            self.assertEqual(len(reps), 1)
+            rules = {f["rule"] for f in reps[0]["findings"]}
+            self.assertIn("FONT-MISSING-GLYPH", rules)
+            self.assertEqual(reps[0]["verdict"], "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

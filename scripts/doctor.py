@@ -97,6 +97,9 @@ def check_python_syntax(doc: Doctor) -> None:
     py_files = [
         REPO_ROOT / "bin/oa-prior-art",
         REPO_ROOT / "bin/audit-submission",
+        REPO_ROOT / "bin/lint-talk-typ",
+        REPO_ROOT / "bin/sync-metrics",
+        REPO_ROOT / "bin/rev-diff",
         *sorted(REPO_ROOT.glob("scripts/*.py")),
         *sorted(REPO_ROOT.glob("skills/*/scripts/*.py")),
         *sorted(REPO_ROOT.glob("tests/*.py")),
@@ -184,6 +187,9 @@ def main() -> int:
     smoke_cmds = [
         ("oa-prior-art --help", ["python3", str(REPO_ROOT / "bin/oa-prior-art"), "--help"]),
         ("audit-submission --help", ["python3", str(REPO_ROOT / "bin/audit-submission"), "--help"]),
+        ("lint-talk-typ --help", ["python3", str(REPO_ROOT / "bin/lint-talk-typ"), "--help"]),
+        ("sync-metrics --help", ["python3", str(REPO_ROOT / "bin/sync-metrics"), "--help"]),
+        ("rev-diff --help", ["python3", str(REPO_ROOT / "bin/rev-diff"), "--help"]),
         ("extract_palette.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/extract_palette.py"), "--help"]),
         ("build_style_gallery.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/build_style_gallery.py"), "--help"]),
         ("audit_figure_layout.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/audit_figure_layout.py"), "--help"]),
@@ -199,7 +205,7 @@ def main() -> int:
         ("pan-docx --help", ["bash", str(REPO_ROOT / "bin/pan-docx"), "--help"]),
         ("build_reference_docx.py --help", ["python3", str(REPO_ROOT / "scripts/build_reference_docx.py"), "--help"]),
     ]
-    for tmpl in ("templates/ucas_reference.docx", "templates/academic_reference.docx", "templates/ucas_article.tex", "templates/ucas_note.typ", "templates/touying_talk.typ"):
+    for tmpl in ("templates/ucas_reference.docx", "templates/academic_reference.docx", "templates/ucas_article.tex", "templates/revtex_prl_4page.tex", "templates/ucas_note.typ", "templates/touying_talk.typ"):
         tp = REPO_ROOT / tmpl
         doc.check(tp.is_file() and tp.stat().st_size > 500, f"Document template {tmpl}")
     for label, cmd in smoke_cmds:
@@ -266,7 +272,7 @@ def main() -> int:
         doc.check(res.returncode == 0, "ppt-master attribution_guard.py", "OK" if res.returncode == 0 else res.stderr.strip()[:120])
 
     # 6. Local CLI symlinks
-    for cli in ("oa-prior-art", "lint-manuscript", "word2pdf", "audit-docx-omml", "pan-docx", "audit-submission"):
+    for cli in ("oa-prior-art", "lint-manuscript", "lint-talk-typ", "sync-metrics", "rev-diff", "word2pdf", "audit-docx-omml", "pan-docx", "audit-submission"):
         lp = HOME / ".local/bin" / cli
         doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
 

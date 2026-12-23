@@ -1,16 +1,15 @@
 ---
 name: research-talk-ppt
 description: >-
-  Plan, structure, and audit academic and scientific presentation decks
-  (conference talks, lab/group meetings, journal clubs, thesis/proposal
-  defenses, and cross-disciplinary research seminars). Enforces action titles
-  and the Ghost-Deck logic test, fidelity-first anti-fabrication gates,
-  original-paper red-box evidence cropping, low-density exhibit discipline,
+  科研汇报、组会、开题/答辩与期刊创新性评审 PPT 架构与渲染工作流 (research talk,
+  academic presentation, paper-to-slides, publishability defense). Enforces
+  action titles, Ghost-Deck logic test, visual-first low-density exhibits
+  (physical schematics + zoomed panels + original-paper red-box evidence crops),
   hidden backup slides, and source-traced speaker notes. Defaults to Route A
-  (`Typst + Touying`, optional Tylina polish) for fast drafts and PDF talks;
-  hands off to Route B (`/ppt-master`, `pptx`, `origin-ppt-ole`) only when
-  editable `.pptx` or live OriginPro OLE is explicitly requested. Use when
-  building or critiquing any research talk or paper-to-slides presentation.
+  (`Typst + Touying` + `lint-talk-typ` pre-check, optional Tylina polish) for
+  fast drafts and PDF talks; hands off to Route B (`/ppt-master`, `pptx`,
+  `origin-ppt-ole`) only when editable `.pptx` or live OriginPro OLE is
+  explicitly requested.
 ---
 
 # Research Talk PPT
@@ -32,6 +31,15 @@ PDF talks, and delegating to **Route B (`/ppt-master` + `pptx` +
 | **Low-level inspect / surgical edit** | `pptx` | Text extraction, OOXML patching, schema `validate.py`, post-edit visual QA |
 | **Figure palette & live Origin OLE** | `paper-figure-style` / `origin-publication-figures` / `origin-ppt-ole` | Publication figure restyling, `.opju` rebuild, live double-clickable `Origin95.Graph` OLE embedding |
 | **Chinese template shell** | `/gorden-ppt-skill` (manual only) | Filling 21 built-in Chinese decks or an institution's fixed `.pptx` template without touching layout |
+
+---
+
+## Step 0 — Brief the User on Path & Rationale (Before Designing Slides)
+
+Before generating assets or writing slides, give the user a concise **3–5 line execution roadmap**:
+1. **Preset & render route**: talk preset (`scene-presets.md`) and Route A (`Typst + Touying` default) vs. Route B (`/ppt-master` editable `.pptx` / `origin-ppt-ole`).
+2. **Visual & persuasion design**: how the deck balances physical schematics, zoomed data panels, and authentic literature/benchmark crops (low-text visual-first discipline).
+3. **Gates & checkpoints**: Ghost-Deck title approval, `lint-talk-typ` / `audit_pptx_deck.py`, and slide-by-slide visual QA before final handoff.
 
 ---
 
@@ -153,9 +161,11 @@ compiles in ~0.2 s):
    `/seaslides-typst-slides-skill` (Quick Mode on existing theme, or Full Mode),
    `/typst-science` (source-faithful physics notation & units), and `/tylina`
    (when coediting/previewing inside the Tylina desktop/web editor).
-2. Compile / live-preview with `typst compile talk.typ talk.pdf` (or
-   `typst watch talk.typ talk.pdf`), and optionally refine visuals interactively
-   in **Tylina**.
+2. Run `lint-talk-typ talk.typ` (zero-dependency pre-check catching Markdown
+   `**bold**`, math `\ ` linebreaks, bare ASCII subscripts, and optional crop
+   edge-bleed `--check-crops <dir>`), then compile / live-preview with
+   `typst compile talk.typ talk.pdf` (or `typst watch talk.typ talk.pdf`), and
+   optionally refine visuals interactively in **Tylina**.
 3. If the final deliverable only needs PDF projection, **stop here**. If the
    advisor or venue later requires an editable `.pptx` (native Word/PowerPoint
    OMML or live `Origin95.Graph` OLE), freeze the validated storyline from the

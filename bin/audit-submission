@@ -231,12 +231,150 @@ def audit_acronyms(full_prose: str, is_tex: bool) -> list[dict[str, Any]]:
     return findings
 
 
+def _strip_tex_to_plain(text: str) -> str:
+    """Approximate rendered plain text for APS abstract character & word-equivalent counting."""
+    s = re.sub(r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|cref|label)\{[^}]*\}", " [0] ", text)
+    s = re.sub(r"\\(?:mathrm|textrm|textit|textbf|emph|mathcal|mathbb|bm)\{([^}]*)\}", r"\1", s)
+    s = re.sub(r"\\[A-Za-z]+\*?(?:\[[^\]]*\])?", " ", s)
+    s = re.sub(r"[{}$~^_]", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def audit_prl_budget(
+    combined_text: str,
+    is_tex: bool,
+    base_dir: Path,
+    graphics_paths: list[Path],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Estimate APS PRL Letter abstract character count (<=600) and word-equivalent budget (<=3750)."""
+    findings: list[dict[str, Any]] = []
+    abstract_chars = 0
+    if is_tex:
+        m_abs = re.search(r"\\begin\{abstract\}([\s\S]*?)\\end\{abstract\}", combined_text)
+        if m_abs:
+            abstract_chars = len(_strip_tex_to_plain(m_abs.group(1)))
+        m_doc = re.search(r"\\begin\{document\}", combined_text)
+        body = combined_text[m_doc.end() :] if m_doc else combined_text
+        body = re.sub(r"\\begin\{abstract\}[\s\S]*?\\end\{abstract\}", " ", body)
+        body = re.sub(r"\\begin\{acknowledgments?\}[\s\S]*?\\end\{acknowledgments?\}", " ", body)
+        body = re.sub(r"\\bibliography\{[^}]*\}[\s\S]*$", " ", body)
+
+        # Displayed equations: 16 words per single-column line
+        eq_lines = 0
+        for m in re.finditer(r"\\begin\{(equation|align|eqnarray|multline|gather)\*?\}([\s\S]*?)\\end\{\1\*?\}", body):
+            eq_lines += 1 + len(re.findall(r"\\\\", m.group(2)))
+        eq_words = eq_lines * 16
+        body_no_eq = re.sub(r"\\begin\{(equation|align|eqnarray|multline|gather)\*?\}([\s\S]*?)\\end\{\1\*?\}", " ", body)
+
+        # Figures: APS formula 1-col = 150/aspect + 20, 2-col = 300/(0.5*aspect) + 40
+        fig_words = 0
+        for m in re.finditer(r"\\begin\{(figure\*?)\}([\s\S]*?)\\end\{\1\}", body_no_eq):
+            wide = m.group(1).endswith("*")
+            aspect = 2.2 if wide else 1.4
+            ig = INCLUDEGRAPHICS_RE.search(m.group(2))
+            if ig:
+                resolved = resolve_figure_path(ig.group(1).strip(), base_dir, graphics_paths)
+                if resolved and str(resolved) != "__REMOTE__" and resolved.suffix.lower() in RASTER_EXTS:
+                    _, sz = inspect_raster_dpi(resolved)
+                    if sz and sz[1] > 0:
+                        aspect = max(0.3, sz[0] / sz[1])
+            fig_words += int(round((300.0 / (0.5 * aspect) + 40.0) if wide else (150.0 / aspect + 20.0)))
+        body_no_fig = re.sub(r"\\begin\{(figure\*?)\}[\s\S]*?\\end\{\1\}", " ", body_no_eq)
+
+        # Tables: APS formula 13 + 6.5 * rows (doubled for table*)
+        tbl_words = 0
+        for m in re.finditer(r"\\begin\{(table\*?)\}([\s\S]*?)\\end\{\1\}", body_no_fig):
+            wide = m.group(1).endswith("*")
+            rows = max(1, len(re.findall(r"\\\\", m.group(2))))
+            w_tbl = 13.0 + 6.5 * rows
+            tbl_words += int(round(w_tbl * (2.0 if wide else 1.0)))
+        body_clean = re.sub(r"\\begin\{(table\*?)\}[\s\S]*?\\end\{\1\}", " ", body_no_fig)
+        prose_words = len(_strip_tex_to_plain(body_clean).split())
+    else:
+        prose_words = len(re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]", combined_text))
+        eq_words = 0
+        fig_words = 0
+        tbl_words = 0
+
+    total_words = prose_words + eq_words + fig_words + tbl_words
+    if abstract_chars > 600:
+        findings.append({
+            "severity": "FAIL",
+            "rule": "PRL-ABSTRACT-TOO-LONG",
+            "location": "abstract",
+            "match": f"{abstract_chars} chars",
+            "message": f"PRL abstract is ~{abstract_chars} rendered characters (> 600 character APS limit).",
+        })
+    if total_words > 3750:
+        findings.append({
+            "severity": "FAIL",
+            "rule": "PRL-WORD-BUDGET-EXCEEDED",
+            "location": "manuscript",
+            "match": f"{total_words} eq-words",
+            "message": f"Estimated PRL word-equivalent total is {total_words} (> 3750 limit: prose={prose_words}, eq={eq_words}, fig={fig_words}, tbl={tbl_words}).",
+        })
+    elif total_words > 3550:
+        findings.append({
+            "severity": "WARN",
+            "rule": "PRL-WORD-BUDGET-TIGHT",
+            "location": "manuscript",
+            "match": f"{total_words} eq-words",
+            "message": f"Estimated PRL word-equivalent total is {total_words}/3750 (prose={prose_words}, eq={eq_words}, fig={fig_words}, tbl={tbl_words}); verify in APS counter.",
+        })
+    budget = {
+        "abstract_chars": abstract_chars,
+        "prose_words": prose_words,
+        "eq_words": eq_words,
+        "fig_words": fig_words,
+        "tbl_words": tbl_words,
+        "total_words": total_words,
+    }
+    return budget, findings
+
+
+def audit_symbol_collisions(sources: list[tuple[Path, str]], symbol_map_path: Path) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    if not symbol_map_path.is_file():
+        return [{
+            "severity": "FAIL",
+            "rule": "SYMBOL-MAP-MISSING",
+            "location": str(symbol_map_path),
+            "match": symbol_map_path.name,
+            "message": f"Symbol map JSON not found: {symbol_map_path}",
+        }]
+    data = json.loads(symbol_map_path.read_text(encoding="utf-8"))
+    rules = data.get("rules", data) if isinstance(data, dict) else data
+    if not isinstance(rules, list):
+        return findings
+    for rule in rules:
+        pat_str = rule.get("pattern", "")
+        if not pat_str:
+            continue
+        pat = re.compile(pat_str)
+        name = rule.get("name", "symbol")
+        hint = rule.get("hint", "Avoid colliding physical symbols.")
+        for src_path, txt in sources:
+            for ln, line in enumerate(txt.splitlines(), start=1):
+                m = pat.search(line)
+                if m:
+                    findings.append({
+                        "severity": "FAIL",
+                        "rule": "SYMBOL-COLLISION",
+                        "location": f"{src_path.name}:{ln}",
+                        "match": m.group(0)[:40],
+                        "message": f"[{name}] {hint}",
+                    })
+    return findings
+
+
 def audit_submission(
     manuscript: Path,
     *,
     bib_paths: list[Path] | None = None,
     min_dpi: int = 300,
     check_unused_bib: bool = True,
+    venue: str | None = None,
+    symbol_map: Path | None = None,
 ) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     is_tex = manuscript.suffix.lower() == ".tex"
@@ -430,21 +568,34 @@ def audit_submission(
     # 6. Acronym first-use discipline
     findings.extend(audit_acronyms(combined_text, is_tex=is_tex))
 
+    # 7. Optional venue length budget (e.g. APS PRL 3750 word-eq & 600-char abstract)
+    prl_budget: dict[str, Any] | None = None
+    if venue and venue.lower() == "prl":
+        prl_budget, prl_findings = audit_prl_budget(combined_text, is_tex=is_tex, base_dir=base_dir, graphics_paths=graphics_paths)
+        findings.extend(prl_findings)
+
+    # 8. Optional physical symbol-collision check
+    if symbol_map is not None:
+        findings.extend(audit_symbol_collisions(sources, symbol_map))
+
     order = {"FAIL": 0, "WARN": 1}
     findings.sort(key=lambda f: (order.get(f["severity"], 2), f["rule"], f["location"]))
     n_fail = sum(1 for f in findings if f["severity"] == "FAIL")
     n_warn = sum(1 for f in findings if f["severity"] == "WARN")
+    stats: dict[str, Any] = {
+        "cited_keys": len(cited_keys),
+        "bib_entries": len(bib_key_set),
+        "labels": len(labels),
+        "refs": len(refs),
+        "figures": figures_checked,
+    }
+    if prl_budget is not None:
+        stats["prl_budget"] = prl_budget
     return {
         "manuscript": str(manuscript),
         "files_scanned": len(sources),
         "bib_files": [str(p) for p in resolved_bibs],
-        "stats": {
-            "cited_keys": len(cited_keys),
-            "bib_entries": len(bib_key_set),
-            "labels": len(labels),
-            "refs": len(refs),
-            "figures": figures_checked,
-        },
+        "stats": stats,
         "verdict": "FAIL" if n_fail else ("WARN" if n_warn else "PASS"),
         "counts": {"FAIL": n_fail, "WARN": n_warn},
         "findings": findings,
@@ -460,8 +611,14 @@ def format_markdown(rep: dict[str, Any]) -> str:
             f"| Labels/Refs: **{st['labels']}/{st['refs']}** | Figures: **{st['figures']}** "
             f"| FAIL=**{rep['counts']['FAIL']}**, WARN=**{rep['counts']['WARN']}**"
         ),
-        "",
     ]
+    if "prl_budget" in st:
+        pb = st["prl_budget"]
+        lines.append(
+            f"- PRL Budget: Abstract **{pb['abstract_chars']}/600** chars | "
+            f"Total **{pb['total_words']}/3750** eq-words (prose={pb['prose_words']}, eq={pb['eq_words']}, fig={pb['fig_words']}, tbl={pb['tbl_words']})"
+        )
+    lines.append("")
     if not rep["findings"]:
         lines.append("All pre-submission package integrity checks passed.")
     else:
@@ -481,6 +638,8 @@ def main() -> int:
     ap.add_argument("manuscript", type=Path, help="Entry .tex or .md manuscript file.")
     ap.add_argument("--bib", type=Path, action="append", default=[], help="Explicit .bib file(s) (repeatable; auto-detected from TeX if omitted).")
     ap.add_argument("--min-dpi", type=int, default=300, help="Minimum raster figure DPI floor (default: 300).")
+    ap.add_argument("--venue", choices=["prl"], default=None, help="Optional venue length budget check (e.g. `prl`: <=600-char abstract & <=3750 eq-words).")
+    ap.add_argument("--symbol-map", type=Path, default=None, help="Optional JSON file of forbidden physical symbol-collision regex rules.")
     ap.add_argument("--no-unused-bib", action="store_true", help="Skip WARN for uncited .bib entries.")
     ap.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output.")
     args = ap.parse_args()
@@ -494,6 +653,8 @@ def main() -> int:
         bib_paths=args.bib,
         min_dpi=args.min_dpi,
         check_unused_bib=not args.no_unused_bib,
+        venue=args.venue,
+        symbol_map=args.symbol_map,
     )
     if args.as_json:
         print(json.dumps(rep, ensure_ascii=False, indent=2))

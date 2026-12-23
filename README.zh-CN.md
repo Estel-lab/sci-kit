@@ -76,12 +76,19 @@ lint-manuscript path/to/manuscript.tex --format json
 
 ### 3. `audit-submission` — 投稿打包前跨文件确定性总检
 
-纯标准库跨文件检查器（支持 `.tex` / `.md` + `.bib` + 插图目录）：自动核对 `\cite`↔`.bib` 双向完整、`\ref`↔`\label` 闭环与重复标签、插图存在性与位图 DPI 下限（默认 `300`）、反复出现却未展开的缩写，以及残留占位符。
+纯标准库跨文件检查器（支持 `.tex` / `.md` + `.bib` + 插图目录）：自动核对 `\cite`↔`.bib` 双向完整、`\ref`↔`\label` 闭环与重复标签、插图存在性与位图 DPI 下限（默认 `300`）、反复出现却未展开的缩写、残留占位符，以及可选的 **APS PRL 官方等效词数（≤3,750）与摘要字符数（≤600）预算检查（`--venue prl`）**、**物理符号碰撞规则检查（`--symbol-map`）**。
 
 ```bash
-audit-submission manuscript.tex --min-dpi 300
+audit-submission manuscript.tex --venue prl --symbol-map symbols.json --min-dpi 300
 audit-submission draft.md --bib refs.bib --json
 ```
+
+### 4. `sync-metrics`、`lint-talk-typ`、`rev-diff` 与 `pan-docx` — 单源数字绑定与修订闭环
+
+- **`sync-metrics`**（`metrics.json` → `metrics.tex` / `metrics.typ` + `--verify`）：把实验数据导出为只读 LaTeX/Typst 宏并反查过时手抄数字。
+- **`lint-talk-typ`**：`<0.1 s` Typst/Touying 幻灯片预检（拦截 Markdown `**粗体**`、数学内 `\ ` 误换行、裸 ASCII 下标、失效 `#image`、禁用词与 `--check-crops` 裁图边缘串色）。
+- **`rev-diff`**：纯标准库提取导师 Word 批注直接生成 `audit_rebuttal.py` 跟踪表（`rev-diff docx-comments reviewed.docx -o rr_tracker.csv`），并封装 `latexdiff` 一键生成红蓝修订对比（`rev-diff tex old.tex new.tex -o diff.tex --pdf`）。
+- **`pan-docx` / `audit-docx-omml` / `word2pdf`**：单源 `.tex`/`.md` 转原生 `STIX Two Math` OMML Word 文档、XML/OMML 预检与真 Word COM PDF 导出。
 
 ---
 
@@ -167,16 +174,29 @@ sci-kit/
 ├── dependencies.json                   # 引用的外部/伴生技能清单
 ├── bin/
 │   ├── oa-prior-art                    # 四源先验文献检索 + BibTeX 导出与校验
-│   └── lint-manuscript                 # 统一手稿静态检查封装
+│   ├── lint-manuscript                 # 统一手稿静态检查封装
+│   ├── lint-talk-typ                   # Typst/Touying 幻灯片与裁图边缘串色预检
+│   ├── sync-metrics                    # 单源 metrics.json -> LaTeX/Typst 宏与过时数字检查
+│   ├── rev-diff                        # Word 批注提取 -> R&R CSV 与 latexdiff 封装
+│   ├── audit-submission                # 跨文件投稿、PRL 等效词预算与符号碰撞总检
+│   ├── pan-docx                        # 单源 .tex/.md -> 原生 OMML Word + PDF 流水线
+│   ├── audit-docx-omml                 # 极速 Word XML/OMML/三线表预检
+│   └── word2pdf                        # Windows 真 Microsoft Word COM PDF 导出
+├── templates/
+│   ├── revtex_prl_4page.tex            # APS REVTeX 4.2 四页 PRL Letter 骨架模板
+│   ├── ucas_article.tex                # 学术 LaTeX 文章模板
+│   ├── touying_talk.typ                # Route A Typst + Touying 16:9 汇报模板
+│   ├── ucas_note.typ                   # 极速 Typst 推导/报告模板
+│   └── {ucas,academic}_reference.docx  # 原生 Word 排版参考样式
 ├── scripts/
 │   ├── link_local.sh                   # 插件、~/.agents/skills 与 ~/.local/bin 链接脚本
 │   └── doctor.py                       # 全栈环境与脚本健康检查
 └── skills/
     ├── sci-kit/                        # 手动总路由 (/sci-kit)
-    ├── physics-paper-craft/            # 物理论文 5 条铁律 + 初筛审计脚本
-    ├── paper-figure-style/             # 两轮 HTML 漏斗、默认配色、mplstyle、布局审计
+    ├── physics-paper-craft/            # 物理论文 5 条铁律 + 个人语感校准模板 + 初筛/返修审计
+    ├── paper-figure-style/             # 两轮 HTML 漏斗、默认配色、mplstyle、布局/缺字形审计
     ├── origin-ppt-ole/                 # Windows COM 实时 Origin95.Graph OLE 嵌入器
-    └── research-talk-ppt/              # 6 套汇报预设、300 DPI 红框裁图、PPTX 质检
+    └── research-talk-ppt/              # Route A Typst + Route B ppt-master、红框裁图、PPTX 质检
 ```
 
 ---

@@ -76,12 +76,19 @@ Set `SCI_WRITING_CRAFT_DIR` if your clone of `sci-writing-craft` is not at `~/sr
 
 ### 3. `audit-submission` — Cross-File Pre-Submission Package Verifier
 
-Pure-stdlib checker for `.tex`/`.md` + `.bib` + figure directories: verifies two-way `\cite`↔`.bib` integrity, `\ref`↔`\label` (including duplicate labels), figure asset existence & raster DPI (`>=300`), repeated undefined acronyms, and unresolved placeholders.
+Pure-stdlib checker for `.tex`/`.md` + `.bib` + figure directories: verifies two-way `\cite`↔`.bib` integrity, `\ref`↔`\label` (including duplicate labels), figure asset existence & raster DPI (`>=300`), repeated undefined acronyms, unresolved placeholders, optional **APS PRL word-equivalent (≤3,750) & abstract (≤600 chars) budgets (`--venue prl`)**, and **physical symbol-collision rules (`--symbol-map`)**.
 
 ```bash
-audit-submission manuscript.tex --min-dpi 300
+audit-submission manuscript.tex --venue prl --symbol-map symbols.json --min-dpi 300
 audit-submission draft.md --bib refs.bib --json
 ```
+
+### 4. `sync-metrics`, `lint-talk-typ`, `rev-diff` & `pan-docx` — Single-Source Authoring & QA
+
+- **`sync-metrics`** (`metrics.json` → `metrics.tex` / `metrics.typ` + `--verify`): single-source numeric macro binding & stale-number check across prose, captions, and slides.
+- **`lint-talk-typ`**: `<0.1 s` Typst/Touying pre-flight gate catching Markdown `**bold**`, math `\ ` linebreaks, bare ASCII subscripts, broken `#image`, forbidden terms, and cropped PNG edge-bleed (`--check-crops`).
+- **`rev-diff`**: pure-stdlib Word comment extractor (`rev-diff docx-comments reviewed.docx -o rr_tracker.csv` feeding `audit_rebuttal.py`) and `latexdiff` wrapper (`rev-diff tex old.tex new.tex -o diff.tex --pdf`).
+- **`pan-docx` / `audit-docx-omml` / `word2pdf`**: single-source `.tex`/`.md` → Word with `STIX Two Math` OMML injection, XML/OMML pre-flight gate, and real Microsoft Word COM PDF export.
 
 ---
 
@@ -167,16 +174,29 @@ sci-kit/
 ├── dependencies.json                   # Referenced external/companion skills manifest
 ├── bin/
 │   ├── oa-prior-art                    # 4-source prior-art search + BibTeX export & verifier
-│   └── lint-manuscript                 # Unified manuscript linter wrapper
+│   ├── lint-manuscript                 # Unified manuscript linter wrapper
+│   ├── lint-talk-typ                   # Typst/Touying slide & crop edge-bleed pre-flight linter
+│   ├── sync-metrics                    # Single-source metrics.json -> LaTeX/Typst macros & verifier
+│   ├── rev-diff                        # Word comment -> R&R CSV extractor & latexdiff wrapper
+│   ├── audit-submission                # Cross-file package, PRL word-budget & symbol-collision verifier
+│   ├── pan-docx                        # Single-source .tex/.md -> Word OMML + PDF pipeline
+│   ├── audit-docx-omml                 # Fast XML/OMML/table pre-flight gate
+│   └── word2pdf                        # Windows Microsoft Word COM PDF exporter
+├── templates/
+│   ├── revtex_prl_4page.tex            # APS REVTeX 4.2 4-page PRL Letter skeleton
+│   ├── ucas_article.tex                # Academic LaTeX article template
+│   ├── touying_talk.typ                # Route A Typst + Touying 16:9 talk template
+│   ├── ucas_note.typ                   # Fast Typst derivation/report note template
+│   └── {ucas,academic}_reference.docx  # Native Word reference stylesheets
 ├── scripts/
 │   ├── link_local.sh                   # Plugin, ~/.agents/skills, and ~/.local/bin linker
 │   └── doctor.py                       # Full-stack health & environment verifier
 └── skills/
     ├── sci-kit/                        # Manual workflow router (/sci-kit)
-    ├── physics-paper-craft/            # 5 physics writing red lines + prose auditor
-    ├── paper-figure-style/             # 2-round HTML funnel, palettes, mplstyle, layout auditor
+    ├── physics-paper-craft/            # 5 physics writing red lines + author voice profile + prose/rebuttal auditors
+    ├── paper-figure-style/             # 2-round HTML funnel, palettes, mplstyle, layout/font-warning auditor
     ├── origin-ppt-ole/                 # Windows COM live Origin95.Graph OLE embedder
-    └── research-talk-ppt/              # Talk presets, PDF red-box cropper, PPTX auditor
+    └── research-talk-ppt/              # Route A Typst + Route B ppt-master, PDF red-box cropper, PPTX auditor
 ```
 
 ---

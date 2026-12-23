@@ -32,9 +32,21 @@ argument craft (`prl-paper-style`), intuition-first formula decoding
 - **Also load `prl-paper-style`** when targeting PRL-specific Letter length,
   title/abstract statistics, or APS constraints.
 - **Also load `academic-humanizer`** on the final English prose pass to remove
-  surface AI tells while keeping calibrated scientific hedging.
+  surface AI tells while keeping calibrated scientific hedging. If the project
+  includes an `author_voice.md` profile (built from 2–3 prior published papers
+  using [`references/author-voice-template.md`](references/author-voice-template.md)),
+  align sentence rhythm, hedging, and caption phrasing to it.
 - **Do NOT** apply general-blog `stop-slop` bans on passive voice or
   evidence-tied hedging ("suggests", "is consistent with") to scientific prose.
+
+---
+
+## Step 0 — Brief the User on Path & Rationale (Before Drafting)
+
+Before writing or restructuring a manuscript, outline, or rebuttal, give the user a concise **3–5 line execution roadmap**:
+1. **Route & format**: target venue constraints + single-source track (`.tex` + `pan-docx --pdf`, `.md` + `pan-docx --preset ucas`, or Typst note) and whether companion skills (`sci-writing-craft`, `/prl-paper-style`, `academic-humanizer`) will join.
+2. **Argument design**: core physics question, causal section flow, and what stays in main text vs. Supplemental Material / Appendices.
+3. **Gates & checkpoints**: which deterministic checks (`audit_physics_prose.py`, `oa-prior-art --verify-bib`, `audit-submission`, 50-point scorecard) will run and where user sign-off is needed.
 
 ---
 

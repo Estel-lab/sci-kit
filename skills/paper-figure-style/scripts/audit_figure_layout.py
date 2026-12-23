@@ -28,6 +28,7 @@ import argparse
 import json
 import runpy
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -333,6 +334,7 @@ def run_script_with_gate(
     venue: str = "default",
     min_font_pt: float | None = None,
     allow_titles: bool = False,
+    fail_on_font_warning: bool = False,
 ) -> list[dict[str, Any]]:
     """Execute a Matplotlib script under Agg and audit every Figure passed to savefig()."""
     import matplotlib
@@ -345,16 +347,25 @@ def run_script_with_gate(
 
     def hooked_savefig(self: Any, fname: Any, *args: Any, **kwargs: Any) -> Any:
         label = str(fname) if isinstance(fname, (str, Path)) else f"figure_{len(reports) + 1}"
-        reports.append(
-            audit_figure(
-                self,
-                venue=venue,
-                min_font_pt=min_font_pt,
-                allow_titles=allow_titles,
-                name=Path(label).name if isinstance(fname, (str, Path)) else label,
-            )
+        rep = audit_figure(
+            self,
+            venue=venue,
+            min_font_pt=min_font_pt,
+            allow_titles=allow_titles,
+            name=Path(label).name if isinstance(fname, (str, Path)) else label,
         )
-        return orig_savefig(self, fname, *args, **kwargs)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            res = orig_savefig(self, fname, *args, **kwargs)
+        if fail_on_font_warning:
+            glyph_warns = [str(w.message) for w in caught if "missing from font" in str(w.message).lower()]
+            for msg in glyph_warns:
+                _add_finding(rep["findings"], "FONT-MISSING-GLYPH", "FAIL", rep["target"], msg)
+            if glyph_warns:
+                rep["counts"]["FAIL"] = sum(1 for f in rep["findings"] if f["severity"] == "FAIL")
+                rep["verdict"] = "FAIL"
+        reports.append(rep)
+        return res
 
     Figure.savefig = hooked_savefig  # type: ignore[method-assign]
     sys_path_added = str(script_path.parent.resolve())
@@ -392,6 +403,7 @@ def main() -> int:
     ap.add_argument("--venue", default="default", choices=sorted(VENUE_MIN_FONT.keys()), help="Venue font floor preset.")
     ap.add_argument("--min-font-pt", type=float, default=None, help="Explicit font floor in pt (overrides --venue).")
     ap.add_argument("--allow-titles", action="store_true", help="Do not warn on ax.set_title().")
+    ap.add_argument("--fail-on-font-warning", action="store_true", help="Treat Matplotlib `Glyph ... missing from font` warnings during --run-script as FAIL.")
     ap.add_argument("--expected-dpi", type=int, default=600, help="Expected minimum PNG DPI (default: 600).")
     ap.add_argument("--min-width-mm", type=float, default=75.0, help="Expected min PNG physical width in mm.")
     ap.add_argument("--max-width-mm", type=float, default=195.0, help="Expected max PNG physical width in mm.")
@@ -409,6 +421,7 @@ def main() -> int:
                 venue=args.venue,
                 min_font_pt=args.min_font_pt,
                 allow_titles=args.allow_titles,
+                fail_on_font_warning=args.fail_on_font_warning,
             )
         )
     if args.png:

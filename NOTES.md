@@ -2,7 +2,7 @@
 _Last updated: 2026-12-23_
 
 ## Status
-`sci-kit` (`main`) bundles 5 core owned skills (`sci-kit` router, `physics-paper-craft`, `paper-figure-style`, `origin-ppt-ole`, `research-talk-ppt`), 10 zero-context-load plugin slash subcommands (`/sci-kit:paper`, `figure`, `ole`, `talk`, `doc`, `prior-art`, `lint`, `review`, `rebuttal`, `doctor`), 6 local CLIs (`bin/oa-prior-art`, `bin/lint-manuscript`, `bin/pan-docx`, `bin/audit-docx-omml`, `bin/word2pdf`, `bin/audit-submission`), and 5 templates (`templates/ucas_reference.docx`, `templates/academic_reference.docx`, `templates/ucas_article.tex`, `templates/ucas_note.typ`, `templates/touying_talk.typ`), with `scripts/doctor.py` passing 59/59 checks and `tests/test_sci_kit.py` passing 16/16 tests.
+`sci-kit` (`main`) bundles 5 core owned skills (`sci-kit` router, `physics-paper-craft`, `paper-figure-style`, `origin-ppt-ole`, `research-talk-ppt`), 10 zero-context-load plugin slash subcommands (`/sci-kit:paper`, `figure`, `ole`, `talk`, `doc`, `prior-art`, `lint`, `review`, `rebuttal`, `doctor`), 9 local CLIs (`bin/oa-prior-art`, `bin/lint-manuscript`, `bin/lint-talk-typ`, `bin/sync-metrics`, `bin/rev-diff`, `bin/pan-docx`, `bin/audit-docx-omml`, `bin/word2pdf`, `bin/audit-submission`), and 6 templates (`templates/ucas_reference.docx`, `templates/academic_reference.docx`, `templates/ucas_article.tex`, `templates/revtex_prl_4page.tex`, `templates/ucas_note.typ`, `templates/touying_talk.typ`), with `scripts/doctor.py` and `tests/test_sci_kit.py` passing cleanly.
 
 ## Decisions
 - 2026-12-22: Dual-harness manifest (`plugin.json` for Antigravity + `.claude-plugin/plugin.json` for Claude Code `/sci-kit:<skill>`) plus `~/.agents/skills/` symlinks via `scripts/link_local.sh`, because Antigravity forbids `:` in `SKILL.md` names while Claude Code auto-namespaces plugin skills.
@@ -23,6 +23,8 @@ _Last updated: 2026-12-23_
 - When building `.docx` via `latex2mathml + MML2OMML.XSL`, always import `skills/physics-paper-craft/scripts/omml_helper.py` (guards `\\ ` in `cases`, blocks `\underbrace`, rewrites nested `(...(...))^{-1}` -> `\left[...\right]^{-1}`).
 - Antigravity deduplicates skills by realpath with `~/.agents/skills/` taking precedence over `~/.gemini/config/plugins/`; never symlink `/sci-kit:<cmd>` subcommands into `~/.agents/skills/` or their `sci-kit:` namespace disappears (enforced by `scripts/link_local.sh` and `scripts/doctor.py`).
 - Standard 300 DPI PNG `pHYs` chunks round to `11811 px/m` (`299.9994 DPI`); `bin/audit-submission` compares against `min_dpi - 0.5` to avoid false-positive `FIG-LOW-DPI` warnings.
+- Non-COM plotting, PIL cropping, and figure/prose audits (`audit_figure_layout.py`, `extract_palette.py`, Matplotlib) should run with WSL `~/miniconda3/bin/python3` rather than Windows `python.exe` (Windows UNC paths do not traverse Linux symlinks under `~/.agents/skills/`); reserve Windows `python.exe` strictly for COM automation (`origin-ppt-ole`, `origin-publication-figures`, `word2pdf`).
+- Before compiling Typst/Touying slides, run `bin/lint-talk-typ <talk.typ> [--root .] [--check-crops ...]` to catch Markdown `**bold**`, math `\ ` linebreaks, bare ASCII subscripts, missing images, and crop edge-bleed in `<0.1 s`.
 
 ## Next
 - [ ] Run `python3 scripts/doctor.py` (or `--check-win` on WSL+Windows) before committing any skill, manifest, or CLI change.
