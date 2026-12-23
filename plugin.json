@@ -8,6 +8,16 @@
     "./skills/physics-paper-craft",
     "./skills/paper-figure-style",
     "./skills/origin-ppt-ole",
-    "./skills/research-talk-ppt"
+    "./skills/research-talk-ppt",
+    "./skills/paper",
+    "./skills/figure",
+    "./skills/ole",
+    "./skills/talk",
+    "./skills/doc",
+    "./skills/prior-art",
+    "./skills/lint",
+    "./skills/rebuttal",
+    "./skills/review",
+    "./skills/doctor"
   ]
 }

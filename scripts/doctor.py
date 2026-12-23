@@ -96,6 +96,7 @@ def check_portability_and_secrets(doc: Doctor) -> None:
 def check_python_syntax(doc: Doctor) -> None:
     py_files = [
         REPO_ROOT / "bin/oa-prior-art",
+        REPO_ROOT / "bin/audit-submission",
         *sorted(REPO_ROOT.glob("scripts/*.py")),
         *sorted(REPO_ROOT.glob("skills/*/scripts/*.py")),
         *sorted(REPO_ROOT.glob("tests/*.py")),
@@ -150,6 +151,8 @@ def main() -> int:
 
     # 1. Manifests & owned skill paths
     owned_skills = ("sci-kit", "physics-paper-craft", "paper-figure-style", "origin-ppt-ole", "research-talk-ppt")
+    plugin_cmd_skills = ("paper", "figure", "ole", "talk", "doc", "prior-art", "lint", "rebuttal", "review", "doctor")
+    all_owned_skills = owned_skills + plugin_cmd_skills
     for rel in ("plugin.json", ".claude-plugin/plugin.json", "dependencies.json"):
         p = REPO_ROOT / rel
         try:
@@ -158,8 +161,19 @@ def main() -> int:
         except Exception as exc:
             doc.check(False, f"Manifest {rel}", str(exc))
 
-    missing_owned = [s for s in owned_skills if not (REPO_ROOT / "skills" / s / "SKILL.md").is_file()]
-    doc.check(not missing_owned, f"Owned skill SKILL.md ({len(owned_skills) - len(missing_owned)}/{len(owned_skills)})", ", ".join(missing_owned) if missing_owned else "all present")
+    missing_owned = [s for s in all_owned_skills if not (REPO_ROOT / "skills" / s / "SKILL.md").is_file()]
+    doc.check(not missing_owned, f"Owned skill SKILL.md ({len(all_owned_skills) - len(missing_owned)}/{len(all_owned_skills)})", ", ".join(missing_owned) if missing_owned else "all present")
+
+    missing_manual_cmd = [
+        c for c in plugin_cmd_skills
+        if (REPO_ROOT / "skills" / c / "SKILL.md").is_file()
+        and not _has_disable_model_invocation(REPO_ROOT / "skills" / c / "SKILL.md")
+    ]
+    doc.check(
+        not missing_manual_cmd,
+        f"Plugin /sci-kit:<cmd> manual-only ({len(plugin_cmd_skills) - len(missing_manual_cmd)}/{len(plugin_cmd_skills)})",
+        ("missing disable-model-invocation: " + ", ".join(missing_manual_cmd)) if missing_manual_cmd else "all zero-context-load",
+    )
 
     # 2. Repo portability, secrets & Python/Shell syntax
     check_portability_and_secrets(doc)
@@ -169,6 +183,7 @@ def main() -> int:
     # 3. Repo CLI & script --help smoke tests (directly against REPO_ROOT)
     smoke_cmds = [
         ("oa-prior-art --help", ["python3", str(REPO_ROOT / "bin/oa-prior-art"), "--help"]),
+        ("audit-submission --help", ["python3", str(REPO_ROOT / "bin/audit-submission"), "--help"]),
         ("extract_palette.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/extract_palette.py"), "--help"]),
         ("build_style_gallery.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/build_style_gallery.py"), "--help"]),
         ("audit_figure_layout.py --help", ["python3", str(REPO_ROOT / "skills/paper-figure-style/scripts/audit_figure_layout.py"), "--help"]),
@@ -176,6 +191,7 @@ def main() -> int:
         ("crop_pdf_evidence.py --help", ["python3", str(REPO_ROOT / "skills/research-talk-ppt/scripts/crop_pdf_evidence.py"), "--help"]),
         ("audit_pptx_deck.py --help", ["python3", str(REPO_ROOT / "skills/research-talk-ppt/scripts/audit_pptx_deck.py"), "--help"]),
         ("audit_physics_prose.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/audit_physics_prose.py"), "--help"]),
+        ("audit_rebuttal.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/audit_rebuttal.py"), "--help"]),
         ("omml_helper.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/omml_helper.py"), "--help"]),
         ("audit_docx_omml.py --help", ["python3", str(REPO_ROOT / "skills/physics-paper-craft/scripts/audit_docx_omml.py"), "--help"]),
         ("word2pdf --help", ["bash", str(REPO_ROOT / "bin/word2pdf"), "--help"]),
@@ -207,6 +223,19 @@ def main() -> int:
         doc.check(sym.is_symlink() and sym.resolve() == (REPO_ROOT / "skills" / s).resolve(), f"Shared skill link ~/.agents/skills/{s}")
         doc.check(not dup.exists() and not dup.is_symlink(), f"No duplicate ~/.gemini/config/skills/{s}", "already mounted via plugin", warn_only=True)
 
+    shadowed_cmds = [
+        c for c in plugin_cmd_skills
+        if (HOME / ".agents/skills" / c).exists()
+        or (HOME / ".agents/skills" / c).is_symlink()
+        or (HOME / ".gemini/config/skills" / c).exists()
+        or (HOME / ".gemini/config/skills" / c).is_symlink()
+    ]
+    doc.check(
+        not shadowed_cmds,
+        f"Plugin /sci-kit:<cmd> unshadowed ({len(plugin_cmd_skills) - len(shadowed_cmds)}/{len(plugin_cmd_skills)})",
+        ("shadowed by standalone skill: " + ", ".join(shadowed_cmds)) if shadowed_cmds else "all plugin-namespaced",
+    )
+
     # 5. Referenced external & companion skills
     deps = json.loads((REPO_ROOT / "dependencies.json").read_text(encoding="utf-8"))
     missing_refs: list[str] = []
@@ -237,7 +266,7 @@ def main() -> int:
         doc.check(res.returncode == 0, "ppt-master attribution_guard.py", "OK" if res.returncode == 0 else res.stderr.strip()[:120])
 
     # 6. Local CLI symlinks
-    for cli in ("oa-prior-art", "lint-manuscript", "word2pdf", "audit-docx-omml", "pan-docx"):
+    for cli in ("oa-prior-art", "lint-manuscript", "word2pdf", "audit-docx-omml", "pan-docx", "audit-submission"):
         lp = HOME / ".local/bin" / cli
         doc.check(lp.is_symlink() and lp.resolve() == (REPO_ROOT / "bin" / cli).resolve(), f"CLI link ~/.local/bin/{cli}")
 

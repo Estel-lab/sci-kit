@@ -9,6 +9,23 @@ disable-model-invocation: true
 Use this single entry point whenever you want to locate or dispatch the right
 academic skill or CLI without memorizing individual names.
 
+## Plugin Slash Subcommands (`/sci-kit:<cmd>`, Zero Context Load)
+
+Type `/sci-kit` in Antigravity CLI or Claude Code to autocomplete these plugin-namespaced shortcuts (`disable-model-invocation: true`, kept out of `~/.agents/skills/` so the `sci-kit:` namespace is never shadowed):
+
+| Command | Dispatches To |
+| :--- | :--- |
+| `/sci-kit:paper` | `physics-paper-craft` (5 red lines, 50-point gate, `audit_physics_prose.py`) |
+| `/sci-kit:figure` | `paper-figure-style` (Round-1 grayscale HTML → Round-2 palette HTML → `audit_figure_layout.py`) |
+| `/sci-kit:ole` | `origin-ppt-ole` (Windows COM batch `Origin95.Graph` OLE embedding & ZIP ProgID audit) |
+| `/sci-kit:talk` | `research-talk-ppt` (Default Route A Typst + Touying; explicit Route B `/ppt-master`) |
+| `/sci-kit:doc` | 3-track single-source build (`pan-docx`, `typst compile`, `audit-docx-omml`, `word2pdf`) |
+| `/sci-kit:prior-art` | `oa-prior-art` (4-source search, DOI → BibTeX, retraction/preprint `.bib` audit, `3W` scan, L3 claim check) |
+| `/sci-kit:lint` | `audit-submission` + `lint-manuscript` + `audit_physics_prose.py --check-uncited` / `audit-docx-omml` / `audit_pptx_deck.py` |
+| `/sci-kit:review` | Multi-perspective pre-submission review (mechanical gate → cross-section consistency → Physics Referee + Devil's Advocate → optional `codex-critic`) |
+| `/sci-kit:rebuttal` | R&R comment decomposition CSV + point-by-point drafting + `audit_rebuttal.py` coverage/locator/tone audit |
+| `/sci-kit:doctor` | `scripts/doctor.py` + `agy plugin validate --strict` |
+
 ## Owned Bundle Skills (`~/src/sci-kit/skills/`)
 
 | Task | Skill (Antigravity / Claude Code) | Role |
@@ -35,9 +52,11 @@ academic skill or CLI without memorizing individual names.
   - `oa-prior-art --source all --search "..." --year-from 2020 --n 6` (OpenAlex + Crossref + arXiv + NASA ADS)
   - `oa-prior-art --doi <doi> --bibtex` (authoritative DOI lookup & ready-to-paste BibTeX)
   - `oa-prior-art --verify-bib refs.bib --bib-report bib_audit.md` (anti-hallucination BibTeX audit)
-- **Unified manuscript & physics-craft lint**:
+- **Unified manuscript, submission-package & physics-craft lint**:
+  - `audit-submission <manuscript.tex|md> [--bib refs.bib] [--min-dpi 300]` (two-way `\cite`↔`.bib`, `\ref`↔`\label`, figure existence/DPI, acronym first-use, placeholder gate)
   - `lint-manuscript <draft.md|tex>` (`prose_audit` + placeholder gate + Vale + ChkTeX)
-  - `python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft.md>`
+  - `python3 ~/.agents/skills/physics-paper-craft/scripts/audit_physics_prose.py <draft.md> [--check-uncited]`
+  - `python3 ~/.agents/skills/physics-paper-craft/scripts/audit_rebuttal.py --audit --tracker rr_tracker.csv --response response.md --manuscript revised.tex`
 - **Full-stack bundle health check**:
   - `python3 ~/src/sci-kit/scripts/doctor.py --check-win`
 

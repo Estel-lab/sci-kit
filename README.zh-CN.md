@@ -36,6 +36,12 @@
 | **`origin-ppt-ole`** | 自动（`/sci-kit:origin-ppt-ole`） | Windows COM 批量将 `.opju` 图形以**双击可编辑 `Origin95.Graph` 实时 OLE 对象**嵌入 `.pptx`（[`embed_origin_ole.py`](skills/origin-ppt-ole/scripts/embed_origin_ole.py)），内置 WSL→Windows Temp 暂存、剪贴板轮询、`win -d` 恢复、ZIP ProgID 核验与三向视觉 QA。 |
 | **`research-talk-ppt`** | 自动（`/sci-kit:research-talk-ppt`） | **一页一结论（One Slide, One Claim）** 与 Ghost-Deck 逻辑测试、6 套实战汇报场景预设（[`scene-presets.md`](skills/research-talk-ppt/references/scene-presets.md)）、300 DPI 原文红框裁图脚本（[`crop_pdf_evidence.py`](skills/research-talk-ppt/scripts/crop_pdf_evidence.py)）、自动化 `.pptx` 质检与备份页一键隐藏脚本（[`audit_pptx_deck.py`](skills/research-talk-ppt/scripts/audit_pptx_deck.py)），以及 `ppt-master` Guided Mode 无缝交接。 |
 
+### 插件命名空间子命令（`/sci-kit:<cmd>`，零常驻负载）
+
+在 Antigravity CLI 或 Claude Code 中输入 `/sci-kit` 即可下拉补全 10 个插件专属短子命令（全部 `disable-model-invocation: true`，不软链至 `~/.agents/skills/` 以保留 `/sci-kit:` 命名空间）：
+
+`/sci-kit:paper` · `/sci-kit:figure` · `/sci-kit:ole` · `/sci-kit:talk` · `/sci-kit:doc` · `/sci-kit:prior-art` · `/sci-kit:lint` · `/sci-kit:review` · `/sci-kit:rebuttal` · `/sci-kit:doctor`
+
 ---
 
 ## 自有命令行工具 (`bin/`)
@@ -67,6 +73,15 @@ lint-manuscript path/to/manuscript.tex --format json
 ```
 
 如本地 `sci-writing-craft` 不在 `~/src/sci-writing-craft`，可通过环境变量 `SCI_WRITING_CRAFT_DIR` 指定路径。
+
+### 3. `audit-submission` — 投稿打包前跨文件确定性总检
+
+纯标准库跨文件检查器（支持 `.tex` / `.md` + `.bib` + 插图目录）：自动核对 `\cite`↔`.bib` 双向完整、`\ref`↔`\label` 闭环与重复标签、插图存在性与位图 DPI 下限（默认 `300`）、反复出现却未展开的缩写，以及残留占位符。
+
+```bash
+audit-submission manuscript.tex --min-dpi 300
+audit-submission draft.md --bib refs.bib --json
+```
 
 ---
 

@@ -36,6 +36,12 @@ English | [简体中文](README.zh-CN.md)
 | **`origin-ppt-ole`** | Auto (`/sci-kit:origin-ppt-ole`) | Windows COM batch embedding of live, double-clickable `Origin95.Graph` OLE objects from `.opju` into `.pptx` slides via [`embed_origin_ole.py`](skills/origin-ppt-ole/scripts/embed_origin_ole.py), with WSL-to-Temp staging, clipboard polling, `win -d` fallback, ZIP ProgID verification, and 3-way visual QA. |
 | **`research-talk-ppt`** | Auto (`/sci-kit:research-talk-ppt`) | **One Slide, One Claim** & Ghost-Deck logic test, 6 scene presets ([`scene-presets.md`](skills/research-talk-ppt/references/scene-presets.md)), 300 DPI red-box literature evidence cropper ([`crop_pdf_evidence.py`](skills/research-talk-ppt/scripts/crop_pdf_evidence.py)), automated `.pptx` QA & backup-slide hiding ([`audit_pptx_deck.py`](skills/research-talk-ppt/scripts/audit_pptx_deck.py)), and handoff to `ppt-master`. |
 
+### Plugin Slash Subcommands (`/sci-kit:<cmd>`, Zero Context Load)
+
+Typing `/sci-kit` in Antigravity CLI or Claude Code autocompletes 10 lightweight plugin-only subcommands (`disable-model-invocation: true`, intentionally not symlinked into `~/.agents/skills/` so the `sci-kit:` namespace stays intact):
+
+`/sci-kit:paper` · `/sci-kit:figure` · `/sci-kit:ole` · `/sci-kit:talk` · `/sci-kit:doc` · `/sci-kit:prior-art` · `/sci-kit:lint` · `/sci-kit:review` · `/sci-kit:rebuttal` · `/sci-kit:doctor`
+
 ---
 
 ## Owned Deterministic CLIs (`bin/`)
@@ -67,6 +73,15 @@ lint-manuscript path/to/manuscript.tex --format json
 ```
 
 Set `SCI_WRITING_CRAFT_DIR` if your clone of `sci-writing-craft` is not at `~/src/sci-writing-craft`.
+
+### 3. `audit-submission` — Cross-File Pre-Submission Package Verifier
+
+Pure-stdlib checker for `.tex`/`.md` + `.bib` + figure directories: verifies two-way `\cite`↔`.bib` integrity, `\ref`↔`\label` (including duplicate labels), figure asset existence & raster DPI (`>=300`), repeated undefined acronyms, and unresolved placeholders.
+
+```bash
+audit-submission manuscript.tex --min-dpi 300
+audit-submission draft.md --bib refs.bib --json
+```
 
 ---
 

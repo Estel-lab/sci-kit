@@ -134,6 +134,8 @@ def make_record(
     volume: str = "",
     issue: str = "",
     pages: str = "",
+    is_retracted: bool = False,
+    retraction_reason: str = "",
 ) -> dict[str, Any]:
     doi_norm = normalize_doi(doi)
     return {
@@ -151,6 +153,8 @@ def make_record(
         "volume": clean_ws(volume),
         "issue": clean_ws(issue),
         "pages": clean_ws(pages),
+        "is_retracted": bool(is_retracted),
+        "retraction_reason": clean_ws(retraction_reason),
     }
 
 
@@ -167,6 +171,7 @@ def _openalex_work_to_record(w: dict[str, Any]) -> dict[str, Any]:
     first_p = biblio.get("first_page") or ""
     last_p = biblio.get("last_page") or ""
     pages = f"{first_p}-{last_p}" if first_p and last_p and first_p != last_p else (first_p or last_p)
+    is_retracted = bool(w.get("is_retracted"))
     return make_record(
         source="openalex",
         title=w.get("title") or "",
@@ -180,6 +185,8 @@ def _openalex_work_to_record(w: dict[str, Any]) -> dict[str, Any]:
         volume=str(biblio.get("volume") or ""),
         issue=str(biblio.get("issue") or ""),
         pages=pages,
+        is_retracted=is_retracted,
+        retraction_reason="OpenAlex is_retracted=true" if is_retracted else "",
     )
 
 
@@ -194,7 +201,7 @@ def openalex_search(
     params: dict[str, Any] = {
         "per-page": n,
         "sort": "cited_by_count:desc",
-        "select": "id,doi,title,publication_year,cited_by_count,authorships,primary_location,abstract_inverted_index,biblio",
+        "select": "id,doi,title,publication_year,cited_by_count,authorships,primary_location,abstract_inverted_index,biblio,is_retracted",
     }
     filters: list[str] = []
     if oa_filter:
@@ -221,6 +228,24 @@ def openalex_doi(doi: str, timeout: int = 20) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Crossref
 # ---------------------------------------------------------------------------
+def _detect_crossref_retraction(item: dict[str, Any], title: str) -> tuple[bool, str]:
+    for key in ("update-to", "updated-by"):
+        for upd in item.get(key) or []:
+            if not isinstance(upd, dict):
+                continue
+            utype = str(upd.get("type") or "").strip().lower()
+            ulabel = str(upd.get("label") or "").strip().lower()
+            if utype in ("retraction", "withdrawal") or "retract" in ulabel:
+                ref_doi = upd.get("DOI") or ""
+                return True, f"Crossref {key}={utype or ulabel}" + (f" ({ref_doi})" if ref_doi else "")
+    rel = item.get("relation") or {}
+    if isinstance(rel, dict) and (rel.get("is-retracted-by") or rel.get("is-withdrawn-by")):
+        return True, "Crossref relation is-retracted-by"
+    if re.match(r"^\s*(?:RETRACTED(?:\s+ARTICLE)?|WITHDRAWN)\s*[:\-]", title, re.I):
+        return True, "Crossref title carries RETRACTED/WITHDRAWN prefix"
+    return False, ""
+
+
 def _crossref_item_to_record(item: dict[str, Any]) -> dict[str, Any]:
     titles = item.get("title") or []
     title = titles[0] if titles else ""
@@ -239,6 +264,7 @@ def _crossref_item_to_record(item: dict[str, Any]) -> dict[str, Any]:
             break
     containers = item.get("container-title") or []
     venue = containers[0] if containers else ""
+    is_retracted, ret_reason = _detect_crossref_retraction(item, title)
     return make_record(
         source="crossref",
         title=title,
@@ -252,6 +278,8 @@ def _crossref_item_to_record(item: dict[str, Any]) -> dict[str, Any]:
         volume=str(item.get("volume") or ""),
         issue=str(item.get("issue") or ""),
         pages=str(item.get("page") or ""),
+        is_retracted=is_retracted,
+        retraction_reason=ret_reason,
     )
 
 
@@ -266,7 +294,7 @@ def crossref_search(
         "query.bibliographic": query,
         "rows": n,
         "sort": "relevance",
-        "select": "DOI,title,author,container-title,issued,published-print,published-online,is-referenced-by-count,abstract,volume,issue,page,URL",
+        "select": "DOI,title,author,container-title,issued,published-print,published-online,is-referenced-by-count,abstract,volume,issue,page,URL,update-to,relation",
     }
     if year_from is not None:
         params["filter"] = f"from-pub-date:{year_from}-01-01"
@@ -482,6 +510,12 @@ def merge_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if rec["citations"] is not None:
             if hit["citations"] is None or rec["citations"] > hit["citations"]:
                 hit["citations"] = rec["citations"]
+        if rec.get("is_retracted"):
+            hit["is_retracted"] = True
+            if rec.get("retraction_reason") and rec["retraction_reason"] not in (hit.get("retraction_reason") or ""):
+                hit["retraction_reason"] = "; ".join(
+                    p for p in (hit.get("retraction_reason") or "", rec["retraction_reason"]) if p
+                )
         for k in keys:
             by_key.setdefault(k, hit)
 
@@ -543,7 +577,8 @@ def format_record(rec: dict[str, Any], max_abst: int) -> str:
     if rec["bibcode"]:
         ids.append(f"ADS:{rec['bibcode']}")
     id_str = " | ".join(ids) if ids else rec["url"]
-    lines = [f"- [{src_tag}] ({year}) [{cit}] {auths} | {rec['title']} | {venue_str} | {id_str}"]
+    ret_tag = " [RETRACTED]" if rec.get("is_retracted") else ""
+    lines = [f"- [{src_tag}]{ret_tag} ({year}) [{cit}] {auths} | {rec['title']} | {venue_str} | {id_str}"]
     if rec["abstract"]:
         abst = rec["abstract"][:max_abst]
         if len(rec["abstract"]) > max_abst:
@@ -677,6 +712,33 @@ def parse_bibtex(text: str) -> list[dict[str, str]]:
     return entries
 
 
+def _is_arxiv_doi(doi: str) -> bool:
+    return normalize_doi(doi).startswith("10.48550/arxiv.")
+
+
+def _find_published_version(title: str, timeout: int = 20) -> dict[str, Any] | None:
+    """Check Crossref/OpenAlex for a peer-reviewed journal DOI matching a preprint title."""
+    if not title:
+        return None
+    cands: list[dict[str, Any]] = []
+    for fn in (
+        lambda: crossref_search(query=title, n=3, timeout=timeout)[1],
+        lambda: openalex_search(query=title, n=3, timeout=timeout)[1],
+    ):
+        try:
+            cands.extend(fn())
+        except Exception:
+            pass
+    for rec in sorted(merge_records(cands), key=lambda r: _title_similarity(title, r["title"]), reverse=True):
+        if _title_similarity(title, rec["title"]) < 0.85:
+            continue
+        doi = rec.get("doi") or ""
+        venue = (rec.get("venue") or "").lower()
+        if doi and not _is_arxiv_doi(doi) and not venue.startswith("arxiv"):
+            return rec
+    return None
+
+
 def verify_bib_entry(
     entry: dict[str, str],
     ads_token: str | None,
@@ -693,6 +755,7 @@ def verify_bib_entry(
         url_m = re.search(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+/[0-9]{7})", entry.get("url", ""), re.I)
         if url_m:
             eprint = url_m.group(1)
+    is_preprint_entry = bool(eprint) or _is_arxiv_doi(bib_doi) or ("arxiv" in (entry.get("journal", "") + " " + entry.get("howpublished", "")).lower())
 
     recs: list[dict[str, Any]] = []
     lookup_mode = ""
@@ -753,6 +816,8 @@ def verify_bib_entry(
             "title_sim": 0.0,
             "author_match": False,
             "verified_doi": "",
+            "is_retracted": False,
+            "published_doi": "",
             "notes": ["Unverified across Crossref/OpenAlex/ADS/arXiv (check for hallucinated or malformed entry)."],
             "verified_title": "",
             "sources": [],
@@ -766,6 +831,7 @@ def verify_bib_entry(
 
     issues: list[str] = []
     status = "PASS"
+    published_doi = ""
 
     if sim < 0.70:
         status = "MISMATCH"
@@ -796,6 +862,33 @@ def verify_bib_entry(
         status = "MISMATCH"
         issues.append(f"DOI mismatch (bib={bib_doi} vs verified={best['doi']})")
 
+    # 3. Preprint-to-published-journal upgrade check
+    if is_preprint_entry and (not bib_doi or _is_arxiv_doi(bib_doi)):
+        if best["doi"] and not _is_arxiv_doi(best["doi"]):
+            published_doi = best["doi"]
+            pub_venue = best.get("venue") or "journal"
+            if status == "PASS":
+                status = "WARN"
+            issues.append(f"preprint published — replace arXiv with journal DOI: {published_doi} ({pub_venue})")
+        else:
+            pub_rec = _find_published_version(best["title"] or raw_title, timeout=timeout)
+            if pub_rec and pub_rec.get("doi"):
+                published_doi = pub_rec["doi"]
+                pub_venue = pub_rec.get("venue") or "journal"
+                if pub_rec.get("is_retracted"):
+                    best["is_retracted"] = True
+                    best["retraction_reason"] = pub_rec.get("retraction_reason") or "published version retracted"
+                if status == "PASS":
+                    status = "WARN"
+                issues.append(f"preprint published — replace arXiv with journal DOI: {published_doi} ({pub_venue})")
+
+    # 4. Retraction hard gate (highest priority)
+    is_retracted = bool(best.get("is_retracted"))
+    if is_retracted:
+        status = "RETRACTED"
+        reason = best.get("retraction_reason") or "marked retracted"
+        issues.insert(0, f"RETRACTED ({reason}) — verify before citing")
+
     return {
         "key": key,
         "status": status,
@@ -805,6 +898,8 @@ def verify_bib_entry(
         "title_sim": sim,
         "author_match": author_ok,
         "verified_doi": best["doi"],
+        "is_retracted": is_retracted,
+        "published_doi": published_doi,
         "verified_title": best["title"],
         "verified_venue": " ".join(p for p in (best["venue"], best["volume"], best["pages"]) if p),
         "sources": best["sources"],
@@ -813,13 +908,16 @@ def verify_bib_entry(
 
 
 def format_bib_report(bib_path: Path, results: list[dict[str, Any]]) -> str:
-    counts = {"PASS": 0, "WARN": 0, "MISMATCH": 0, "NOT_FOUND": 0}
+    counts = {"PASS": 0, "WARN": 0, "MISMATCH": 0, "NOT_FOUND": 0, "RETRACTED": 0}
     for r in results:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     lines = [
         f"# BibTeX Verification Report: `{bib_path.name}`",
         "",
-        f"- Total entries: **{len(results)}** | PASS=**{counts['PASS']}** | WARN=**{counts['WARN']}** | MISMATCH=**{counts['MISMATCH']}** | NOT_FOUND=**{counts['NOT_FOUND']}**",
+        (
+            f"- Total entries: **{len(results)}** | PASS=**{counts['PASS']}** | WARN=**{counts['WARN']}** "
+            f"| MISMATCH=**{counts['MISMATCH']}** | NOT_FOUND=**{counts['NOT_FOUND']}** | RETRACTED=**{counts['RETRACTED']}**"
+        ),
         "",
         "| Key | Status | Sources | Year (bib→ver) | Sim | Notes |",
         "|---|---|---|---|---:|---|",
@@ -888,7 +986,7 @@ def main() -> int:
             print(json.dumps({"file": str(args.verify_bib), "results": results}, ensure_ascii=False, indent=2))
         else:
             print(md_report)
-        has_bad = any(r["status"] in ("MISMATCH", "NOT_FOUND") for r in results)
+        has_bad = any(r["status"] in ("MISMATCH", "NOT_FOUND", "RETRACTED") for r in results)
         return 1 if has_bad else 0
 
     # 1. Exact arXiv ID lookup

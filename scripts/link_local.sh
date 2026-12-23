@@ -22,9 +22,18 @@ for s in physics-paper-craft paper-figure-style origin-ppt-ole research-talk-ppt
   fi
 done
 
+# 3b. Keep plugin-only /sci-kit:<cmd> subcommands unshadowed (never link into ~/.agents/skills or ~/.gemini/config/skills)
+for cmd in paper figure ole talk doc prior-art lint rebuttal review doctor; do
+  for base in "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
+    if [[ -L "$base/$cmd" || -d "$base/$cmd" ]]; then
+      rm -rf "$base/$cmd"
+    fi
+  done
+done
+
 # 4. Local CLI symlinks
 mkdir -p "$HOME/.local/bin"
-for cli in oa-prior-art lint-manuscript word2pdf audit-docx-omml pan-docx; do
+for cli in oa-prior-art lint-manuscript word2pdf audit-docx-omml pan-docx audit-submission; do
   chmod +x "$REPO_ROOT/bin/$cli"
   ln -sfn "$REPO_ROOT/bin/$cli" "$HOME/.local/bin/$cli"
 done
@@ -35,4 +44,4 @@ if [[ -d "$REPO_ROOT/.githooks" && -d "$REPO_ROOT/.git" ]]; then
   git -C "$REPO_ROOT" config core.hooksPath .githooks
 fi
 
-echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit, linked 5 skills + 5 CLIs, and enabled .githooks."
+echo "Done! Mounted plugin ~/.gemini/config/plugins/sci-kit (5 core skills + 10 /sci-kit:<cmd> subcommands), linked 5 shared skills + 6 CLIs, and enabled .githooks."

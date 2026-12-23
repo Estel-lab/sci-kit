@@ -48,6 +48,18 @@ class TestRepoGuardrails(unittest.TestCase):
         for rel in ag["skills"]:
             self.assertTrue((REPO_ROOT / rel / "SKILL.md").is_file(), f"Missing SKILL.md for {rel}")
 
+    def test_plugin_subcommands_are_manual_only_and_named(self) -> None:
+        expected_cmds = ("paper", "figure", "ole", "talk", "doc", "prior-art", "lint", "rebuttal", "review", "doctor")
+        ag = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+        for cmd in expected_cmds:
+            rel = f"./skills/{cmd}"
+            self.assertIn(rel, ag["skills"], f"{rel} missing from plugin.json")
+            text = (REPO_ROOT / "skills" / cmd / "SKILL.md").read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("---\n"), f"{cmd}/SKILL.md missing YAML frontmatter")
+            fm = text.split("\n---\n", 1)[0]
+            self.assertIn(f"name: {cmd}", fm)
+            self.assertIn("disable-model-invocation: true", fm)
+
 
 class TestOaPriorArtOffline(unittest.TestCase):
     @classmethod
@@ -86,6 +98,67 @@ class TestOaPriorArtOffline(unittest.TestCase):
         self.assertIn("10.1109/t-ed.1966.15651", bib)
         self.assertIn("1966", bib)
 
+    def test_retraction_and_preprint_upgrade_detection_offline(self) -> None:
+        from unittest import mock
+
+        # Crossref retraction signal + OpenAlex is_retracted signal
+        cr_ret = self.mod._crossref_item_to_record({
+            "DOI": "10.1000/fake-retracted",
+            "title": ["Room-Temperature Superconductivity in Foo"],
+            "author": [{"given": "A.", "family": "Smith"}],
+            "issued": {"date-parts": [[2023]]},
+            "container-title": ["Nature"],
+            "update-to": [{"type": "retraction", "DOI": "10.1000/ret-notice"}],
+        })
+        self.assertTrue(cr_ret["is_retracted"])
+        self.assertIn("retraction", cr_ret["retraction_reason"].lower())
+
+        oa_ret = self.mod._openalex_work_to_record({
+            "title": "Room-Temperature Superconductivity in Foo",
+            "publication_year": 2023,
+            "doi": "https://doi.org/10.1000/fake-retracted",
+            "is_retracted": True,
+            "authorships": [{"author": {"display_name": "A. Smith"}}],
+        })
+        self.assertTrue(oa_ret["is_retracted"])
+
+        # verify_bib_entry marks retracted DOI as RETRACTED
+        with mock.patch.object(self.mod, "crossref_doi", return_value=cr_ret), \
+             mock.patch.object(self.mod, "openalex_doi", return_value=oa_ret):
+            rep = self.mod.verify_bib_entry(
+                {"_key": "smith2023", "title": "Room-Temperature Superconductivity in Foo", "author": "Smith, A.", "year": "2023", "doi": "10.1000/fake-retracted"},
+                ads_token=None,
+            )
+            self.assertEqual(rep["status"], "RETRACTED")
+            self.assertTrue(rep["is_retracted"])
+
+        # verify_bib_entry flags arXiv preprint that now has a published journal DOI
+        arx_rec = self.mod.make_record(
+            source="arxiv",
+            title="Excess Noise in HgCdTe Avalanche Photodiodes",
+            year=2024,
+            authors=["J. Doe"],
+            venue="arXiv:cond-mat.mtrl-sci",
+            arxiv_id="2401.12345",
+        )
+        pub_rec = self.mod.make_record(
+            source="crossref",
+            title="Excess Noise in HgCdTe Avalanche Photodiodes",
+            year=2025,
+            authors=["J. Doe"],
+            venue="Applied Physics Letters",
+            doi="10.1063/5.0123456",
+        )
+        with mock.patch.object(self.mod, "arxiv_lookup", return_value=[arx_rec]), \
+             mock.patch.object(self.mod, "_find_published_version", return_value=pub_rec):
+            rep_arx = self.mod.verify_bib_entry(
+                {"_key": "doe2024", "title": "Excess Noise in HgCdTe Avalanche Photodiodes", "author": "Doe, J.", "year": "2024", "eprint": "2401.12345"},
+                ads_token=None,
+            )
+            self.assertEqual(rep_arx["status"], "WARN")
+            self.assertEqual(rep_arx["published_doi"], "10.1063/5.0123456")
+            self.assertTrue(any("preprint published" in n for n in rep_arx["notes"]))
+
 
 class TestPhysicsProseAuditor(unittest.TestCase):
     @classmethod
@@ -111,6 +184,23 @@ class TestPhysicsProseAuditor(unittest.TestCase):
         # Ensure only the body paragraph (not the **Fig. 2.** caption) triggered NUMERIC-DENSITY-HIGH
         dec_findings = [f for f in rep["findings"] if f["rule"] == "NUMERIC-DENSITY-HIGH"]
         self.assertEqual(len(dec_findings), 1)
+
+    def test_uncited_empirical_assertion_opt_in_check(self) -> None:
+        sample = (
+            "Earlier reports demonstrated a 40% reduction in dark current at 77 K.\n\n"
+            "Previous studies confirmed excess noise suppression \\cite{mcintyre1966}. "
+            "Most devices showed similar scaling across bias.\n\n"
+            "Excess noise factor is defined as the normalized second moment of gain. "
+            "Our model demonstrates a 35% drop in kurtosis at 10 V.\n"
+        )
+        rep_off = self.mod.audit_prose(sample, check_uncited=False)
+        self.assertNotIn("UNCITED-EMPIRICAL-ASSERTION", {f["rule"] for f in rep_off["findings"]})
+
+        rep_on = self.mod.audit_prose(sample, check_uncited=True)
+        uncited = [f for f in rep_on["findings"] if f["rule"] == "UNCITED-EMPIRICAL-ASSERTION"]
+        # Only paragraph 1 should trigger; para 2 has adjacent citation, para 3 is definitional + self-report
+        self.assertEqual(len(uncited), 1)
+        self.assertEqual(uncited[0]["line"], 1)
 
 
 class TestStyleGalleryFromDir(unittest.TestCase):
@@ -382,6 +472,128 @@ class TestPanDocxPipeline(unittest.TestCase):
                 res = subprocess.run([typst_bin, "compile", str(tmpl), str(out_pdf)], capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, f"typst compile {rel} failed:\n{res.stdout}\n{res.stderr}")
                 self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 2000)
+
+
+class TestAuditSubmissionAndRebuttal(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.sub_mod = _load_module("audit_submission_mod", REPO_ROOT / "bin/audit-submission")
+        cls.reb_mod = _load_module(
+            "audit_rebuttal_mod",
+            REPO_ROOT / "skills/physics-paper-craft/scripts/audit_rebuttal.py",
+        )
+
+    def _make_png_with_dpi(self, path: Path, dpi: int) -> None:
+        import struct
+        import zlib
+
+        def chunk(ctype: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+        ppm = int(round(dpi / 0.0254))
+        ihdr = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
+        phys = struct.pack(">IIB", ppm, ppm, 1)
+        raw = b"\x00" + b"\xff\x00\x00" * 2 + b"\x00" + b"\x00\xff\x00" * 2
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"pHYs", phys) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+        path.write_bytes(png)
+
+    def test_audit_submission_catches_defects_and_passes_clean_package(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            bib = d / "refs.bib"
+            bib.write_text(
+                "@article{used2024, title={Used}, author={A. B}, year={2024}}\n"
+                "@article{unused2020, title={Unused}, author={C. D}, year={2020}}\n",
+                encoding="utf-8",
+            )
+            self._make_png_with_dpi(d / "fig_low.png", dpi=72)
+            self._make_png_with_dpi(d / "fig_hi.png", dpi=300)
+
+            dirty_tex = d / "dirty.tex"
+            dirty_tex.write_text(
+                "\\documentclass{article}\n\\begin{document}\n"
+                "We cite \\cite{used2024,missing2099} and test XYZQ and XYZQ twice.\n"
+                "See Eq.~\\eqref{eq:missing} and TBD value.\n"
+                "\\label{eq:dup}\\label{eq:dup}\n"
+                "\\includegraphics{fig_low.png}\n"
+                "\\includegraphics{fig_absent.png}\n"
+                "\\bibliography{refs}\n\\end{document}\n",
+                encoding="utf-8",
+            )
+            rep_dirty = self.sub_mod.audit_submission(dirty_tex)
+            rules = {f["rule"] for f in rep_dirty["findings"]}
+            self.assertEqual(rep_dirty["verdict"], "FAIL")
+            self.assertIn("CITE-MISSING-IN-BIB", rules)
+            self.assertIn("BIB-UNUSED-ENTRY", rules)
+            self.assertIn("LABEL-DUPLICATE", rules)
+            self.assertIn("REF-MISSING-LABEL", rules)
+            self.assertIn("FIG-MISSING", rules)
+            self.assertIn("FIG-LOW-DPI", rules)
+            self.assertIn("ACRONYM-UNDEFINED", rules)
+            self.assertIn("PLACEHOLDER-LEAK", rules)
+
+            clean_bib = d / "clean.bib"
+            clean_bib.write_text("@article{used2024, title={Used}, author={A. B}, year={2024}}\n", encoding="utf-8")
+            clean_tex = d / "clean.tex"
+            clean_tex.write_text(
+                "\\documentclass{article}\n\\begin{document}\n"
+                "We evaluate an avalanche photodiode (APD) in \\cite{used2024}; the APD gain obeys Eq.~\\eqref{eq:gain}.\n"
+                "\\begin{equation}\\label{eq:gain} M = 10 \\end{equation}\n"
+                "\\includegraphics{fig_hi.png}\n"
+                "\\bibliography{clean}\n\\end{document}\n",
+                encoding="utf-8",
+            )
+            rep_clean = self.sub_mod.audit_submission(clean_tex)
+            self.assertEqual(rep_clean["verdict"], "PASS", rep_clean["findings"])
+
+    def test_rebuttal_init_csv_and_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            reviews = d / "reviews.md"
+            reviews.write_text(
+                "## Reviewer 1\n"
+                "1. Clarify the dead-space boundary condition in Section 2.\n"
+                "2. Add error bars to Fig. 1.\n"
+                "## Reviewer 2\n"
+                "Minor 1: Fix typo in Eq. (3).\n",
+                encoding="utf-8",
+            )
+            tracker = d / "rr_tracker.csv"
+            rows = self.reb_mod.parse_review_comments_to_rows(reviews.read_text(encoding="utf-8"))
+            self.assertEqual([r["id"] for r in rows], ["R1-C1", "R1-C2", "R2-C1"])
+            self.assertEqual(rows[2]["severity"], "minor")
+            self.reb_mod.write_tracker_csv(rows, tracker)
+
+            ms = d / "revised.tex"
+            ms.write_text("\\section{Model}\\label{sec:model}\n\\begin{figure}\\label{fig:gain}\\end{figure}\n", encoding="utf-8")
+            bad_resp = d / "bad_response.md"
+            bad_resp.write_text(
+                "### R1-C1\nThe reviewer misunderstood this point; obviously see \\label{sec:missing} and TBD.\n",
+                encoding="utf-8",
+            )
+            rep_bad = self.reb_mod.audit_rebuttal(tracker, bad_resp, ms)
+            bad_rules = {f["rule"] for f in rep_bad["findings"]}
+            self.assertIn("REBUTTAL-OPEN-ITEM", bad_rules)
+            self.assertIn("REBUTTAL-UNADDRESSED-ID", bad_rules)
+            self.assertIn("REBUTTAL-PLACEHOLDER", bad_rules)
+            self.assertIn("REBUTTAL-DEFENSIVE-TONE", bad_rules)
+            self.assertIn("REBUTTAL-MISSING-LOCATOR", bad_rules)
+
+            # Now mark all done and write a clean rebuttal
+            for r in rows:
+                r["status"] = "done"
+                r["manuscript_locator"] = "\\label{sec:model}"
+            self.reb_mod.write_tracker_csv(rows, tracker)
+            good_resp = d / "good_response.md"
+            good_resp.write_text(
+                "### R1-C1\nThank you. Clarified in \\ref{sec:model}.\n"
+                "### R1-C2\nAdded error bars in Fig. 1 (\\ref{fig:gain}).\n"
+                "### R2-C1\nCorrected the typo in Section 1.\n",
+                encoding="utf-8",
+            )
+            rep_good = self.reb_mod.audit_rebuttal(tracker, good_resp, ms)
+            self.assertEqual(rep_good["verdict"], "PASS", rep_good["findings"])
 
 
 if __name__ == "__main__":

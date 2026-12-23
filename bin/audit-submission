@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Deterministic cross-file pre-submission verifier for academic manuscripts (.tex / .md).
+
+Pure Python stdlib (with optional Pillow DPI boost). Audits:
+  1. Two-way citation integrity    : in-text \\cite{...}/[@key] <-> .bib entries
+  2. Cross-reference integrity     : \\ref/\\eqref/\\autoref/\\cref <-> \\label (plus duplicate labels)
+  3. Figure assets & resolution    : \\includegraphics / Markdown images exist + raster DPI >= min_dpi
+  4. Acronym first-use discipline  : repeated ALL-CAPS acronyms (2-6 letters) defined at first use
+  5. Unresolved placeholder leaks  : TBD, TODO, FIXME, XXX, [REF], [CITE], ??
+
+Usage:
+  audit-submission manuscript.tex
+  audit-submission manuscript.tex --bib refs.bib --min-dpi 300 --json
+  audit-submission draft.md --bib refs.bib
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import struct
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+# Common scientific units, standard acronyms, Roman numerals, and file/tool tokens exempt from expansion checks
+ACRONYM_ALLOWLIST = frozenset({
+    # Roman numerals & common uppercase English tokens
+    "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII",
+    "OR", "AND", "NOT", "IN", "ON", "TO", "BY", "AT", "OF", "IS", "AS", "NO", "SO", "IF", "VS", "AN",
+    "US", "UK", "EU", "UN", "NA", "SD", "SE", "CI", "ID", "OK",
+    # Physics / semiconductor / instrumentation / math universal symbols
+    "DC", "AC", "RF", "CW", "UV", "IR", "NIR", "SWIR", "MWIR", "LWIR", "THZ", "LED", "LD", "PIN", "CMOS",
+    "MOS", "FET", "HEMT", "MBE", "MOCVD", "CVD", "ALD", "RIE", "ICP", "SEM", "TEM", "STEM", "AFM", "XRD",
+    "XPS", "EDS", "EDX", "SIMS", "FTIR", "PL", "EL", "IV", "CV", "DLTS", "SNR", "CNR", "NEP", "NETD",
+    "EQE", "IQE", "QE", "FWHM", "RMS", "PSD", "FFT", "DFT", "FEM", "FDTD", "TCAD", "MC", "QED", "QCD",
+    "SI", "CGS", "STP", "RT", "LN", "LHE", "UHV", "HV", "EM", "TE", "TM", "TEM", "HE", "EH",
+    # Computing / file / publication standards
+    "AI", "ML", "DL", "LLM", "CPU", "GPU", "RAM", "ROM", "OS", "UI", "API", "CLI", "SDK", "URL", "URI",
+    "DOI", "ISBN", "ISSN", "ORCID", "PDF", "EPS", "PNG", "JPG", "JPEG", "SVG", "TIFF", "DPI", "RGB", "CMYK",
+    "XML", "HTML", "JSON", "YAML", "CSV", "UTF", "ASCII", "TEX", "BIB", "OMML", "OLE", "COM", "PPT", "PPTX",
+    "DOCX", "WSL", "PRL", "PRA", "PRB", "PRC", "PRD", "PRE", "PRX", "APL", "JAP", "SST", "JEM", "TED",
+    "JQE", "PTL", "OE", "OL", "Opt", "IEEE", "APS", "AIP", "IOP", "SPIE", "OSA", "NIST", "NASA", "ADS",
+    "MIT", "UCAS", "CAS", "NSFC", "NSF", "NIH", "DOE", "DARPA", "FIG", "TAB", "SEC", "EQ", "REF", "MAX",
+    "MIN", "STD", "AVG", "EXP", "LOG", "SIN", "COS", "TAN", "TBD", "TODO", "FIXME", "XXX",
+})
+
+CITE_TEX_RE = re.compile(
+    r"\\(?:no)?cite[a-zA-Z*]*\s*(?:\[[^\]]*\]\s*){0,2}\{([^}]+)\}"
+)
+CITE_MD_RE = re.compile(r"\[([^\]]*@[A-Za-z0-9_:-]+[^\]]*)\]")
+MD_KEY_RE = re.compile(r"@([A-Za-z0-9_:-]+)")
+
+LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
+REF_RE = re.compile(r"\\(?:eq|auto|page|c|C|name)?ref\*?\{([^}]+)\}")
+INPUT_RE = re.compile(r"\\(?:input|include)\{([^}]+)\}")
+BIB_CMD_RE = re.compile(r"\\(?:bibliography|addbibresource)\{([^}]+)\}")
+GRAPHICS_PATH_RE = re.compile(r"\\graphicspath\{((?:\s*\{[^}]+\}\s*)+)\}")
+INCLUDEGRAPHICS_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
+MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+NEWACRONYM_RE = re.compile(r"\\(?:newacronym|acrodef)\{[^}]*\}\{([A-Z][A-Z0-9-]{1,7})\}")
+
+PLACEHOLDER_PATTERNS = [
+    re.compile(r"\b(?:TBD|TODO|FIXME|XXX)\b"),
+    re.compile(r"\[(?:REF|CITE|CITATION|INSERT[^\]]*|TODO[^\]]*)\]", re.I),
+    re.compile(r"(?<!\w)\?\?(?!\w)"),
+]
+
+RASTER_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+VECTOR_EXTS = {".pdf", ".eps", ".svg", ".ps"}
+TEX_FIG_EXTS = (".pdf", ".eps", ".png", ".jpg", ".jpeg", ".svg", ".tif", ".tiff")
+
+
+def strip_tex_comments(text: str) -> str:
+    """Strip unescaped LaTeX % comments line-by-line while preserving line numbers."""
+    out: list[str] = []
+    for line in text.splitlines():
+        out.append(re.sub(r"(?<!\\)%.*$", "", line))
+    return "\n".join(out)
+
+
+def strip_md_fences(text: str) -> str:
+    """Blank out fenced code blocks while preserving line numbers."""
+    out: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.strip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            out.append("")
+            continue
+        out.append("" if in_fence else line)
+    return "\n".join(out)
+
+
+def parse_bib_keys(bib_path: Path) -> list[str]:
+    text = bib_path.read_text(encoding="utf-8", errors="replace")
+    keys: list[str] = []
+    for m in re.finditer(r"@([A-Za-z]+)\s*[{(]\s*([^,\s}]+)\s*,", text):
+        if m.group(1).lower() in ("comment", "preamble", "string"):
+            continue
+        keys.append(m.group(2).strip())
+    return keys
+
+
+def _read_png_dpi_stdlib(path: Path) -> tuple[float, float] | None:
+    """Read PNG pHYs chunk via stdlib when Pillow is unavailable."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"pHYs" and len(chunk) == 9:
+            ppu_x, ppu_y, unit = struct.unpack(">IIB", chunk)
+            if unit == 1 and ppu_x > 0 and ppu_y > 0:
+                return (round(ppu_x * 0.0254, 1), round(ppu_y * 0.0254, 1))
+            return None
+        if ctype == b"IEND":
+            break
+    return None
+
+
+def inspect_raster_dpi(path: Path) -> tuple[float | None, tuple[int, int] | None]:
+    """Return (min_dpi_or_None, (width, height)_or_None)."""
+    try:
+        from PIL import Image  # type: ignore
+
+        with Image.open(path) as im:
+            dpi = im.info.get("dpi")
+            size = im.size
+            if isinstance(dpi, tuple) and len(dpi) >= 2 and dpi[0] and dpi[1]:
+                return (float(min(dpi[0], dpi[1])), size)
+            return (None, size)
+    except Exception:
+        if path.suffix.lower() == ".png":
+            d = _read_png_dpi_stdlib(path)
+            if d:
+                return (float(min(d[0], d[1])), None)
+        return (None, None)
+
+
+def collect_tex_sources(entry: Path) -> list[tuple[Path, str]]:
+    """Recursively collect entry .tex and \\input/\\include files with cycle protection."""
+    visited: set[Path] = set()
+    files: list[tuple[Path, str]] = []
+
+    def walk(p: Path) -> None:
+        rp = p.resolve()
+        if rp in visited or not p.is_file():
+            return
+        visited.add(rp)
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        cleaned = strip_tex_comments(raw)
+        files.append((p, cleaned))
+        for m in INPUT_RE.finditer(cleaned):
+            sub = m.group(1).strip()
+            cand = p.parent / sub
+            if not cand.is_file() and cand.suffix == "":
+                cand = cand.with_suffix(".tex")
+            if not cand.is_file():
+                cand = entry.parent / sub
+                if not cand.is_file() and cand.suffix == "":
+                    cand = cand.with_suffix(".tex")
+            if cand.is_file():
+                walk(cand)
+
+    walk(entry)
+    return files
+
+
+def resolve_figure_path(raw_ref: str, base_dir: Path, graphics_paths: list[Path]) -> Path | None:
+    if raw_ref.startswith(("http://", "https://", "data:")):
+        return Path("__REMOTE__")
+    search_dirs = [base_dir, *graphics_paths]
+    for d in search_dirs:
+        p = d / raw_ref
+        if p.is_file():
+            return p
+        if p.suffix == "":
+            for ext in TEX_FIG_EXTS:
+                cand = p.with_suffix(ext)
+                if cand.is_file():
+                    return cand
+    return None
+
+
+def audit_acronyms(full_prose: str, is_tex: bool) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    # Strip math & LaTeX commands before acronym scanning
+    prose = full_prose
+    if is_tex:
+        # Remove preamble before \begin{document} if present
+        m_doc = re.search(r"\\begin\{document\}", prose)
+        if m_doc:
+            prose = prose[m_doc.end() :]
+        defined_macros = set(NEWACRONYM_RE.findall(full_prose))
+        prose = re.sub(r"\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\[[\s\S]*?\\\]", " ", prose)
+        prose = re.sub(r"\\(?:cite[a-zA-Z*]*|ref|eqref|autoref|cref|Cref|label|includegraphics|bibliography|url|href)\{[^}]*\}", " ", prose)
+        prose = re.sub(r"\\[A-Za-z]+\*?", " ", prose)
+    else:
+        defined_macros = set()
+        prose = re.sub(r"\$\$[\s\S]*?\$\$|\$[^$\n]+\$", " ", prose)
+        prose = re.sub(r"https?://\S+", " ", prose)
+
+    # Identify acronyms explicitly introduced with parentheses: "full phrase (ACR)" or "ACR (full phrase)"
+    defined: set[str] = set(defined_macros)
+    for m in re.finditer(r"\b[A-Za-z][A-Za-z0-9\s-]{3,80}\(([A-Z]{2,6})s?\)", prose):
+        defined.add(m.group(1))
+    for m in re.finditer(r"\b([A-Z]{2,6})\s*\([A-Za-z][A-Za-z0-9\s-]{3,80}\)", prose):
+        defined.add(m.group(1))
+
+    counts = Counter(re.findall(r"\b([A-Z]{2,6})\b", prose))
+    for acr, cnt in sorted(counts.items()):
+        if cnt < 2 or acr in ACRONYM_ALLOWLIST or acr in defined:
+            continue
+        findings.append({
+            "severity": "WARN",
+            "rule": "ACRONYM-UNDEFINED",
+            "location": "-",
+            "match": acr,
+            "message": f"Acronym '{acr}' appears {cnt} times without a parenthetical expansion at first use.",
+        })
+    return findings
+
+
+def audit_submission(
+    manuscript: Path,
+    *,
+    bib_paths: list[Path] | None = None,
+    min_dpi: int = 300,
+    check_unused_bib: bool = True,
+) -> dict[str, Any]:
+    findings: list[dict[str, Any]] = []
+    is_tex = manuscript.suffix.lower() == ".tex"
+    base_dir = manuscript.parent
+
+    if is_tex:
+        sources = collect_tex_sources(manuscript)
+    else:
+        raw = manuscript.read_text(encoding="utf-8", errors="replace")
+        sources = [(manuscript, strip_md_fences(raw))]
+
+    combined_text = "\n".join(txt for _, txt in sources)
+
+    # 1. Discover .bib files
+    resolved_bibs: list[Path] = []
+    for bp in bib_paths or []:
+        if bp.is_file():
+            resolved_bibs.append(bp)
+        else:
+            findings.append({
+                "severity": "FAIL",
+                "rule": "BIB-FILE-MISSING",
+                "location": str(bp),
+                "match": bp.name,
+                "message": f"Declared --bib file not found: {bp}",
+            })
+    if is_tex and not resolved_bibs:
+        for _, txt in sources:
+            for m in BIB_CMD_RE.finditer(txt):
+                for item in m.group(1).split(","):
+                    name = item.strip()
+                    if not name:
+                        continue
+                    cand = base_dir / name
+                    if not cand.is_file() and cand.suffix == "":
+                        cand = cand.with_suffix(".bib")
+                    if cand.is_file():
+                        if cand not in resolved_bibs:
+                            resolved_bibs.append(cand)
+                    else:
+                        findings.append({
+                            "severity": "FAIL",
+                            "rule": "BIB-FILE-MISSING",
+                            "location": manuscript.name,
+                            "match": name,
+                            "message": f"Bibliography file referenced by TeX not found: {name}",
+                        })
+
+    # 2. Extract citations & check two-way .bib alignment
+    cited_keys: dict[str, str] = {}
+    nocite_star = False
+    for src_path, txt in sources:
+        for ln, line in enumerate(txt.splitlines(), start=1):
+            if is_tex:
+                for m in CITE_TEX_RE.finditer(line):
+                    for k in m.group(1).split(","):
+                        key = k.strip()
+                        if key == "*":
+                            nocite_star = True
+                        elif key and key not in cited_keys:
+                            cited_keys[key] = f"{src_path.name}:{ln}"
+            else:
+                for m in CITE_MD_RE.finditer(line):
+                    for km in MD_KEY_RE.finditer(m.group(1)):
+                        key = km.group(1).strip()
+                        if key and key not in cited_keys:
+                            cited_keys[key] = f"{src_path.name}:{ln}"
+
+    bib_keys: list[str] = []
+    for bp in resolved_bibs:
+        bib_keys.extend(parse_bib_keys(bp))
+    bib_key_set = set(bib_keys)
+
+    if resolved_bibs:
+        for k, loc in sorted(cited_keys.items()):
+            if k not in bib_key_set:
+                findings.append({
+                    "severity": "FAIL",
+                    "rule": "CITE-MISSING-IN-BIB",
+                    "location": loc,
+                    "match": k,
+                    "message": f"Citation key '{k}' is cited in prose but missing from .bib.",
+                })
+        if check_unused_bib and not nocite_star:
+            for k in sorted(bib_key_set - set(cited_keys)):
+                findings.append({
+                    "severity": "WARN",
+                    "rule": "BIB-UNUSED-ENTRY",
+                    "location": resolved_bibs[0].name,
+                    "match": k,
+                    "message": f"BibTeX entry '{k}' is never cited in the manuscript.",
+                })
+
+    # 3. Cross-references (\label <-> \ref / \eqref / \cref)
+    labels: dict[str, list[str]] = {}
+    refs: list[tuple[str, str]] = []
+    if is_tex:
+        for src_path, txt in sources:
+            for ln, line in enumerate(txt.splitlines(), start=1):
+                for m in LABEL_RE.finditer(line):
+                    lbl = m.group(1).strip()
+                    labels.setdefault(lbl, []).append(f"{src_path.name}:{ln}")
+                for m in REF_RE.finditer(line):
+                    for r in m.group(1).split(","):
+                        rk = r.strip()
+                        if rk:
+                            refs.append((rk, f"{src_path.name}:{ln}"))
+        for lbl, locs in sorted(labels.items()):
+            if len(locs) > 1:
+                findings.append({
+                    "severity": "FAIL",
+                    "rule": "LABEL-DUPLICATE",
+                    "location": ", ".join(locs),
+                    "match": lbl,
+                    "message": f"Duplicate \\label{{{lbl}}} defined {len(locs)} times.",
+                })
+        for rk, loc in refs:
+            if rk not in labels:
+                findings.append({
+                    "severity": "FAIL",
+                    "rule": "REF-MISSING-LABEL",
+                    "location": loc,
+                    "match": rk,
+                    "message": f"Reference '{rk}' has no matching \\label{{{rk}}}.",
+                })
+
+    # 4. Figure asset existence & raster DPI
+    graphics_paths: list[Path] = []
+    if is_tex:
+        for m in GRAPHICS_PATH_RE.finditer(combined_text):
+            for gp in re.findall(r"\{([^}]+)\}", m.group(1)):
+                graphics_paths.append(base_dir / gp.strip())
+
+    figures_checked = 0
+    for src_path, txt in sources:
+        for ln, line in enumerate(txt.splitlines(), start=1):
+            fig_matches = (
+                [m.group(1).strip() for m in INCLUDEGRAPHICS_RE.finditer(line)]
+                if is_tex
+                else [m.group(1).strip() for m in MD_IMAGE_RE.finditer(line)]
+            )
+            for ref in fig_matches:
+                figures_checked += 1
+                loc = f"{src_path.name}:{ln}"
+                resolved = resolve_figure_path(ref, src_path.parent, graphics_paths)
+                if resolved is None:
+                    findings.append({
+                        "severity": "FAIL",
+                        "rule": "FIG-MISSING",
+                        "location": loc,
+                        "match": ref,
+                        "message": f"Figure file not found: '{ref}'.",
+                    })
+                    continue
+                if str(resolved) == "__REMOTE__":
+                    continue
+                ext = resolved.suffix.lower()
+                if ext in RASTER_EXTS:
+                    dpi, size = inspect_raster_dpi(resolved)
+                    if dpi is not None and dpi < (min_dpi - 0.5):
+                        findings.append({
+                            "severity": "WARN",
+                            "rule": "FIG-LOW-DPI",
+                            "location": loc,
+                            "match": resolved.name,
+                            "message": f"Raster figure '{resolved.name}' has {dpi:.0f} DPI (< {min_dpi} DPI floor).",
+                        })
+                    elif dpi is None and size is not None and min(size) < 900:
+                        findings.append({
+                            "severity": "WARN",
+                            "rule": "FIG-LOW-DPI",
+                            "location": loc,
+                            "match": resolved.name,
+                            "message": f"Raster figure '{resolved.name}' lacks DPI metadata and is only {size[0]}x{size[1]} px.",
+                        })
+
+    # 5. Placeholders
+    for src_path, txt in sources:
+        for ln, line in enumerate(txt.splitlines(), start=1):
+            for pat in PLACEHOLDER_PATTERNS:
+                m = pat.search(line)
+                if m:
+                    findings.append({
+                        "severity": "FAIL",
+                        "rule": "PLACEHOLDER-LEAK",
+                        "location": f"{src_path.name}:{ln}",
+                        "match": m.group(0),
+                        "message": f"Unresolved draft placeholder '{m.group(0)}' found.",
+                    })
+
+    # 6. Acronym first-use discipline
+    findings.extend(audit_acronyms(combined_text, is_tex=is_tex))
+
+    order = {"FAIL": 0, "WARN": 1}
+    findings.sort(key=lambda f: (order.get(f["severity"], 2), f["rule"], f["location"]))
+    n_fail = sum(1 for f in findings if f["severity"] == "FAIL")
+    n_warn = sum(1 for f in findings if f["severity"] == "WARN")
+    return {
+        "manuscript": str(manuscript),
+        "files_scanned": len(sources),
+        "bib_files": [str(p) for p in resolved_bibs],
+        "stats": {
+            "cited_keys": len(cited_keys),
+            "bib_entries": len(bib_key_set),
+            "labels": len(labels),
+            "refs": len(refs),
+            "figures": figures_checked,
+        },
+        "verdict": "FAIL" if n_fail else ("WARN" if n_warn else "PASS"),
+        "counts": {"FAIL": n_fail, "WARN": n_warn},
+        "findings": findings,
+    }
+
+
+def format_markdown(rep: dict[str, Any]) -> str:
+    st = rep["stats"]
+    lines = [
+        f"# Pre-Submission Package Audit [{rep['verdict']}]: `{Path(rep['manuscript']).name}`",
+        (
+            f"- Files: **{rep['files_scanned']}** | Cited/Bib: **{st['cited_keys']}/{st['bib_entries']}** "
+            f"| Labels/Refs: **{st['labels']}/{st['refs']}** | Figures: **{st['figures']}** "
+            f"| FAIL=**{rep['counts']['FAIL']}**, WARN=**{rep['counts']['WARN']}**"
+        ),
+        "",
+    ]
+    if not rep["findings"]:
+        lines.append("All pre-submission package integrity checks passed.")
+    else:
+        lines.append("| Severity | Rule | Location | Match | Guidance |")
+        lines.append("|---|---|---|---|---|")
+        for f in rep["findings"]:
+            msg = f["message"].replace("|", "\\|")
+            mt = str(f["match"]).replace("|", "\\|")
+            lines.append(f"| **{f['severity']}** | `{f['rule']}` | `{f['location']}` | `{mt}` | {msg} |")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Deterministic cross-file pre-submission verifier (.tex/.md citations, refs, figures/DPI, acronyms, placeholders)."
+    )
+    ap.add_argument("manuscript", type=Path, help="Entry .tex or .md manuscript file.")
+    ap.add_argument("--bib", type=Path, action="append", default=[], help="Explicit .bib file(s) (repeatable; auto-detected from TeX if omitted).")
+    ap.add_argument("--min-dpi", type=int, default=300, help="Minimum raster figure DPI floor (default: 300).")
+    ap.add_argument("--no-unused-bib", action="store_true", help="Skip WARN for uncited .bib entries.")
+    ap.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output.")
+    args = ap.parse_args()
+
+    if not args.manuscript.is_file():
+        print(f"Manuscript file not found: {args.manuscript}", file=sys.stderr)
+        return 2
+
+    rep = audit_submission(
+        args.manuscript,
+        bib_paths=args.bib,
+        min_dpi=args.min_dpi,
+        check_unused_bib=not args.no_unused_bib,
+    )
+    if args.as_json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(format_markdown(rep))
+    return 1 if rep["counts"]["FAIL"] > 0 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

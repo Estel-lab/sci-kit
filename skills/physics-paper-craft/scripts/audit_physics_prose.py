@@ -54,6 +54,51 @@ CLICHE_PATTERNS = [
 
 DECIMAL_RE = re.compile(r"(?<![A-Za-z0-9_.])\d+\.\d+(?![A-Za-z0-9_.])")
 
+# Three-condition uncited empirical assertion patterns (opt-in via --check-uncited)
+UNCITED_EMPIRICAL_RE = re.compile(
+    r"\b(?:demonstrated|showed|observed|reported|proved|confirmed|established|measured|found\s+that|revealed\s+that)\b"
+    r"|\b\d+(?:\.\d+)?%"
+    r"|\b(?:most|several|numerous|previous\s+studies|prior\s+work|earlier\s+reports|widely\s+accepted|commonly\s+assumed)\b",
+    re.I,
+)
+CITATION_MARKER_RE = re.compile(
+    r"\\cite[a-zA-Z*]*\s*(?:\[[^\]]*\]\s*){0,2}\{[^}]+\}"
+    r"|\[@[A-Za-z0-9_:-]+"
+    r"|\[\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]"
+    r"|\([A-Z][A-Za-z-]+(?:\s+et\s+al\.?)?,?\s*(?:19|20)\d{2}[a-z]?\)"
+    r"|\bet\s+al\.?\s*\((?:19|20)\d{2}\)"
+)
+DEFINITIONAL_OR_SELF_RE = re.compile(
+    r"\b(?:is\s+defined\s+as|refers?\s+to|we\s+define|denotes?|here\s+we|in\s+this\s+(?:work|paper|study|letter|section)|"
+    r"our\s+(?:model|results|data|measurements|simulations|calculations|device|analysis|framework)|"
+    r"we\s+(?:show|demonstrate|observe|find|report|measure|calculate|compute|obtain|propose|derive)|"
+    r"Fig(?:ure)?\.?\s*\d+|Table\s*\d+|Eq(?:uation)?\.?\s*\(?\d+|Section\s*\d+|Sec\.\s*\d+)\b",
+    re.I,
+)
+
+
+def _split_sentences(para: str) -> list[str]:
+    # Protect common abbreviations before sentence splitting
+    protected = re.sub(r"\b(Fig|Eq|Ref|Sec|Tab|al|et|vs|cf|e\.g|i\.e|Dr|Prof)\.", r"\1<DOT>", para)
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\\])", protected)
+    return [p.replace("<DOT>", ".").strip() for p in parts if p.strip()]
+
+
+def _detect_uncited_in_para(para: str) -> list[str]:
+    """Return sentences with empirical/quantitative assertions lacking a citation in self or adjacent sentence."""
+    sents = _split_sentences(para)
+    hits: list[str] = []
+    for idx, sent in enumerate(sents):
+        if not UNCITED_EMPIRICAL_RE.search(sent):
+            continue
+        if DEFINITIONAL_OR_SELF_RE.search(sent):
+            continue
+        window = " ".join(sents[max(0, idx - 1) : min(len(sents), idx + 2)])
+        if CITATION_MARKER_RE.search(window):
+            continue
+        hits.append(sent)
+    return hits
+
 
 def _extract_paragraphs(text: str) -> list[tuple[int, str]]:
     """Split text into (start_line, paragraph_text), skipping fenced code blocks, tables, headings, captions."""
@@ -95,6 +140,7 @@ def audit_prose(
     *,
     extra_ban: list[str] | None = None,
     max_decimals_per_para: int = 6,
+    check_uncited: bool = False,
 ) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     banned = list(DEFAULT_BANNED_TERMS)
@@ -168,6 +214,17 @@ def audit_prose(
                 "message": f"Paragraph packs {len(decimals)} decimal values — check if detailed readouts belong in figures/tables/captions (Rule 4).",
             })
 
+        if check_uncited:
+            for sent in _detect_uncited_in_para(para):
+                snippet = (sent[:85] + "...") if len(sent) > 88 else sent
+                findings.append({
+                    "line": start_ln,
+                    "severity": "WARN",
+                    "rule": "UNCITED-EMPIRICAL-ASSERTION",
+                    "match": snippet,
+                    "message": "Empirical/quantitative background claim has no citation in this or adjacent sentence (verify if literature citation is needed).",
+                })
+
     findings.sort(key=lambda f: (f["line"], 0 if f["severity"] == "ERROR" else 1, f["rule"]))
     errs = sum(1 for f in findings if f["severity"] == "ERROR")
     warns = sum(1 for f in findings if f["severity"] == "WARN")
@@ -202,6 +259,7 @@ def main() -> int:
     ap.add_argument("file", type=Path, help="Manuscript draft (.md, .tex, .txt).")
     ap.add_argument("--extra-ban", default="", help="Comma-separated extra banned terms.")
     ap.add_argument("--max-decimals", type=int, default=6, help="Decimal threshold per paragraph (default: 6).")
+    ap.add_argument("--check-uncited", action="store_true", help="Also flag empirical/quantitative background claims lacking nearby citations.")
     ap.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output.")
     args = ap.parse_args()
 
@@ -214,6 +272,7 @@ def main() -> int:
         args.file.read_text(encoding="utf-8", errors="replace"),
         extra_ban=extra,
         max_decimals_per_para=args.max_decimals,
+        check_uncited=args.check_uncited,
     )
     if args.as_json:
         print(json.dumps(rep, ensure_ascii=False, indent=2))
