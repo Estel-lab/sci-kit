@@ -23,8 +23,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from pptx import Presentation
-
 BARE_TOPIC_TITLES = {
     "introduction",
     "background",
@@ -114,6 +112,8 @@ def _overlap_ratio(a: tuple[float, float, float, float], b: tuple[float, float, 
 
 
 def audit_deck(pptx_path: Path) -> dict[str, Any]:
+    from pptx import Presentation
+
     prs = Presentation(str(pptx_path))
     sw = float(prs.slide_width) / 914400.0
     sh_h = float(prs.slide_height) / 914400.0
@@ -237,6 +237,8 @@ def audit_deck(pptx_path: Path) -> dict[str, Any]:
 
 
 def hide_backup_slides(pptx_path: Path, from_slide: int, out_path: Path) -> int:
+    from pptx import Presentation
+
     prs = Presentation(str(pptx_path))
     count = 0
     for idx, slide in enumerate(prs.slides, start=1):

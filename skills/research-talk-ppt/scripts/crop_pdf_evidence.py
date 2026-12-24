@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-
-import pymupdf
-from PIL import Image, ImageDraw, ImageFont
+from typing import Any
 
 
 def parse_box(spec: str) -> tuple[float, float, float, float]:
@@ -24,7 +22,9 @@ def parse_box(spec: str) -> tuple[float, float, float, float]:
     return x0, y0, x1, y1
 
 
-def load_font(size: int) -> ImageFont.ImageFont:
+def load_font(size: int) -> Any:
+    from PIL import ImageFont
+
     candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
@@ -70,6 +70,9 @@ def main() -> None:
     parser.add_argument("--border", action="store_true", help="Draw a subtle 2px gray frame around the cropped image.")
     parser.add_argument("-o", "--output", required=True, help="Output PNG path.")
     args = parser.parse_args()
+
+    import pymupdf
+    from PIL import Image, ImageDraw
 
     pdf_path = Path(args.pdf)
     if not pdf_path.exists():
