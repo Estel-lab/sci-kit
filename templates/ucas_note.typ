@@ -10,8 +10,8 @@
   cjk-sans: "Noto Sans CJK SC",
   body,
 ) = {
-  let f-serif = ("Times New Roman", "Liberation Serif", cjk-serif, "Noto Serif CJK SC", "SimSun", "Droid Sans Fallback")
-  let f-sans = ("Times New Roman", "Liberation Sans", cjk-sans, "Noto Sans CJK SC", "SimHei", "Droid Sans Fallback")
+  let f-serif = ("Times New Roman", "Liberation Serif", cjk-serif, "Droid Sans Fallback")
+  let f-sans = ("Times New Roman", "Liberation Sans", cjk-sans, "Droid Sans Fallback")
   let f-mono = ("DejaVu Sans Mono", "Noto Sans Mono CJK SC", "Liberation Mono")
 
   set document(title: title)
