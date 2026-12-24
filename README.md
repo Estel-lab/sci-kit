@@ -187,7 +187,8 @@ science-pub/
 │   ├── revtex_prl_4page.tex            # APS REVTeX 4.2 4-page PRL Letter skeleton
 │   ├── ucas_article.tex                # Academic LaTeX article template
 │   ├── touying_talk.typ                # Route A Typst + Touying 16:9 talk template
-│   ├── ucas_note.typ                   # Fast Typst derivation/report note template
+│   ├── modern_report.typ               # Default modern sans-serif fast Typst report/note template
+│   ├── ucas_note.typ                   # Formal UCAS 2022 serif Typst derivation/report template
 │   └── {ucas,academic}_reference.docx  # Native Word reference stylesheets
 ├── scripts/
 │   ├── link_local.sh                   # Plugin, ~/.agents/skills, and ~/.local/bin linker

@@ -466,7 +466,7 @@ class TestPanDocxPipeline(unittest.TestCase):
         if not Path(typst_bin).is_file():
             self.skipTest("typst not installed")
         with tempfile.TemporaryDirectory() as td:
-            for rel in ("templates/ucas_note.typ", "templates/touying_talk.typ"):
+            for rel in ("templates/modern_report.typ", "templates/ucas_note.typ", "templates/touying_talk.typ"):
                 tmpl = REPO_ROOT / rel
                 out_pdf = Path(td) / (tmpl.stem + ".pdf")
                 res = subprocess.run([typst_bin, "compile", str(tmpl), str(out_pdf)], capture_output=True, text=True)
@@ -887,6 +887,14 @@ class TestAuditVisual(unittest.TestCase):
         )
         self.assertEqual(rep_doc["verdict"], "PASS", rep_doc["findings"])
         self.assertEqual(rep_doc["recommended_subagent_model"], "flash")
+
+        rep_modern = self.mod.run_audit(
+            [REPO_ROOT / "templates/modern_report.pdf"],
+            profile="doc",
+            use_cache=False,
+        )
+        self.assertEqual(rep_modern["verdict"], "PASS", rep_modern["findings"])
+        self.assertEqual(rep_modern["recommended_subagent_model"], "flash")
 
     def test_pdf_defects_and_incremental_cache_lifecycle(self) -> None:
         if not self.has_deps:

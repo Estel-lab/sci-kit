@@ -187,7 +187,8 @@ science-pub/
 │   ├── revtex_prl_4page.tex            # APS REVTeX 4.2 四页 PRL Letter 骨架模板
 │   ├── ucas_article.tex                # 学术 LaTeX 文章模板
 │   ├── touying_talk.typ                # Route A Typst + Touying 16:9 汇报模板
-│   ├── ucas_note.typ                   # 极速 Typst 推导/报告模板
+│   ├── modern_report.typ               # 默认现代无衬线黑体极速科研报告/笔记模板
+│   ├── ucas_note.typ                   # 正式 UCAS 2022 宋体首行缩进推导/报告模板
 │   └── {ucas,academic}_reference.docx  # 原生 Word 排版参考样式
 ├── scripts/
 │   ├── link_local.sh                   # 插件、~/.agents/skills 与 ~/.local/bin 链接脚本

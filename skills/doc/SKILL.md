@@ -13,7 +13,7 @@ Execute the `science-pub` single-source document pipeline for `$ARGUMENTS`. Neve
 | Use Case | Source & Template | Command |
 | :--- | :--- | :--- |
 | **Journal manuscript / SM** | `.tex` (`templates/ucas_article.tex` or venue class) | `pan-docx <in.tex> [out.docx] --pdf` (WSL `latexmk` or Windows TeX Live fallback) |
-| **Fast PDF-only derivations / notes** | `.typ` (`templates/ucas_note.typ`) | `typst compile <in.typ> <out.pdf>` |
+| **Fast PDF reports / tech notes (Default)** | `.typ` (`templates/modern_report.typ` sans-serif; or `templates/ucas_note.typ` serif UCAS) | `lint-talk-typ <in.typ> --profile doc --no-tone-check --compile <out.pdf>` |
 | **Advisor-editable Word notes** | `.md` | Draft: `pan-docx <in.md> [out.docx] --preset ucas` (zero COM); Final: `--qa-final qa/` |
 
 ## Standalone QA & Helper Commands

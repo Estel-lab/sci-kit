@@ -58,7 +58,7 @@ When running in Antigravity (`agy`), enforce independent read-only Codex review 
   - `word2pdf <in.docx> [out.pdf] [--pages <dir>] [--dpi 130]` — real Windows Microsoft Word COM (`FileFormat=17`) PDF export (reserve for final PDF/Tier-2 QA, never routine draft loops).
   - **Three-track authoring dispatch**:
     - Journal manuscripts / SM (PRL, SST, IEEE) → `.tex` single source (`templates/revtex_prl_4page.tex` or `templates/ucas_article.tex`) + `sync-metrics` + `pan-docx --pdf`
-    - PDF-only Chinese derivations / lab reports → Typst `.typ` (`templates/ucas_note.typ`, `typst compile` in ~0.03 s)
+    - Fast PDF-only reports / technical notes / handbooks → Typst `.typ` (**default** `templates/modern_report.typ` sans-serif `Noto Sans CJK SC`, or `templates/ucas_note.typ` formal serif UCAS 2022; compile + Tier-1 QA via `lint-talk-typ <in.typ> --profile doc --no-tone-check --compile <out.pdf>`)
     - Advisor-editable Word notes / outlines → `.md` + `pan-docx --preset ucas` (drafts: zero COM) → `--qa-final qa/` (final delivery only)
   - Bespoke `python-docx` OMML helper (when custom callout cards/tracked changes are required): `skills/physics-paper-craft/scripts/omml_helper.py` (default `STIX Two Math`).
   - **Single-source numeric binding & revision loop**:
