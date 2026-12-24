@@ -74,6 +74,23 @@ physics loop:
 `Diagnostic/Design Criterion`, or `Honest Boundary`. If a paragraph merely
 describes curve coordinates, rewrite it around what the curve rules out or proves.
 
+**Macro Spine & Cross-Step Cohesion (Outer ABT + Gopen & Swan Topic→Stress)**:
+- **Outer ABT Spine**: Frame the full narrative and each major stage via **And**
+  (anchored physical/device context) → **But** (unresolved tension or broken
+  intuition) → **Therefore** (decisive test and physical/engineering implication),
+  replacing chronological ("And, And, And") recital.
+- **Topic → Stress Cohesion**: Open every subsection or companion-note unit in
+  the **Topic** position by catching the unresolved tension from the preceding
+  unit, execute the 4-step **QTCC** loop inside, and close in the **Stress**
+  position with explicit **So What** (physical meaning + bounded device/engineering
+  implication, explicitly marking extrapolation boundaries) plus a **Forward Link**
+  that poses the exact question opened by the next unit.
+- **Companion-Note / Handout Gate**: When authoring standalone reading notes or
+  study handouts paired with slides, bind every primer/tool section to the exact
+  downstream problem it unlocks, and enforce the 3-part card structure
+  (`承接与目标` → `QTCC Evidence & Exclusion` → `So What + Boundary + Next Question`)
+  so zero entries stop at raw figure translation.
+
 ### 2. Intuition-First Concept Framing (Formula Decoding for Papers)
 
 Whenever introducing a physical, statistical, or mathematical quantity that is
@@ -171,7 +188,7 @@ device physics paper).
 
 | # | Dimension | Pass Criterion |
 |---|---|---|
-| 1 | **Causal Analysis vs Recital** | Every Results block tests a physical question and excludes alternatives; zero figure-tour narration. |
+| 1 | **Causal Analysis & Cohesion** | Outer ABT spine + inner QTCC loop; every unit opens by catching prior tension (`Topic`), excludes alternatives, and closes (`Stress`) with explicit **So What** (physical + bounded engineering meaning) and a forward link. |
 | 2 | **Zero Number Redundancy** | Prose focuses on laws, contrasts, and threshold anchors; detailed readouts live in figures/captions. |
 | 3 | **Intuition & Physics-Native Terms** | Every new concept has physical image + limits + plot cue; bulky algebra in Appendix; zero coined or non-physics words (EN/ZH). |
 | 4 | **Literature-Grounded Premises** | All non-novel claims cite verified real sources; prior art motivates without diluting novelty. |
