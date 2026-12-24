@@ -756,8 +756,9 @@ def audit_pdf(
                 message=f"Small slide body text (<8.0 pt): {', '.join(small_font_hits[:3])}.",
             )
 
-        # 4. Severe text-on-text overlap check (FAIL) — verified at span level + math ink-gap check
+        # 4. Severe text-on-text overlap check (FAIL) & subtle cross-block label touch check (WARN)
         overlap_count = 0
+        touch_count = 0
         for i in range(len(lines_info)):
             b1, s1, r1, t1, _, _, sp_list1 = lines_info[i]
             for j in range(i + 1, len(lines_info)):
@@ -765,32 +766,54 @@ def audit_pdf(
                 # Skip identical duplicate drop-shadow / bold-stroke PDF tricks at exact same origin
                 if t1 == t2 and abs(r1[0] - r2[0]) < 1.5 and abs(r1[1] - r2[1]) < 1.5:
                     continue
-                # Fast coarse line-level pre-filter
-                if _rect_overlap_ratio(s1, s2) <= 0.25:
-                    continue
+                # Fast coarse line-level pre-filter (use raw boxes when b1 != b2 to catch subtle cross-block label touches)
+                if b1 == b2:
+                    if _rect_overlap_ratio(s1, s2) <= 0.25:
+                        continue
+                else:
+                    if _rect_overlap_ratio(r1, r2) <= 0.08:
+                        continue
                 # Span-level confirmation eliminates PyMuPDF merged line-box false positives on math fractions
                 best_ov = 0.0
                 best_pair: tuple[str, str, tuple[float, float, float, float]] | None = None
+                best_touch_ov = 0.0
+                best_touch_pair: tuple[str, str, tuple[float, float, float, float]] | None = None
                 for sp1_s, sp1_r, sp1_t, sp1_f, sp1_sz in sp_list1:
                     for sp2_s, sp2_r, sp2_t, sp2_f, sp2_sz in sp_list2:
                         if sp1_t == sp2_t and abs(sp1_r[0] - sp2_r[0]) < 1.5 and abs(sp1_r[1] - sp2_r[1]) < 1.5:
                             continue
                         sov = _rect_overlap_ratio(sp1_s, sp2_s)
-                        if sov <= 0.25:
-                            continue
-                        # Skip harmless sub/superscript or stacked fraction math fonts unless actual pixels collide
-                        if _is_math_font(sp1_f) and _is_math_font(sp2_f):
-                            if not _has_math_ink_collision(page, sp1_r, sp2_r):
-                                continue
-                        if sov > best_ov:
-                            best_ov = sov
-                            union_box = (
-                                min(sp1_r[0], sp2_r[0]),
-                                min(sp1_r[1], sp2_r[1]),
-                                max(sp1_r[2], sp2_r[2]),
-                                max(sp1_r[3], sp2_r[3]),
-                            )
-                            best_pair = (sp1_t, sp2_t, union_box)
+                        if sov > 0.25:
+                            # Skip harmless sub/superscript or stacked fraction math fonts unless actual pixels collide
+                            if _is_math_font(sp1_f) and _is_math_font(sp2_f):
+                                if not _has_math_ink_collision(page, sp1_r, sp2_r):
+                                    continue
+                            if sov > best_ov:
+                                best_ov = sov
+                                union_box = (
+                                    min(sp1_r[0], sp2_r[0]),
+                                    min(sp1_r[1], sp2_r[1]),
+                                    max(sp1_r[2], sp2_r[2]),
+                                    max(sp1_r[3], sp2_r[3]),
+                                )
+                                best_pair = (sp1_t, sp2_t, union_box)
+                        elif b1 != b2 and not (_is_math_font(sp1_f) or _is_math_font(sp2_f)):
+                            # Light 4% vertical shrink catches subtle floating/SVG label touching (8%-25% overlap)
+                            h1 = sp1_r[3] - sp1_r[1]
+                            h2 = sp2_r[3] - sp2_r[1]
+                            t1_box = (sp1_r[0] + 0.5, sp1_r[1] + h1 * 0.04, sp1_r[2] - 0.5, sp1_r[3] - h1 * 0.04)
+                            t2_box = (sp2_r[0] + 0.5, sp2_r[1] + h2 * 0.04, sp2_r[2] - 0.5, sp2_r[3] - h2 * 0.04)
+                            if t1_box[2] > t1_box[0] and t1_box[3] > t1_box[1] and t2_box[2] > t2_box[0] and t2_box[3] > t2_box[1]:
+                                tov = _rect_overlap_ratio(t1_box, t2_box)
+                                if tov > 0.08 and tov > best_touch_ov:
+                                    best_touch_ov = tov
+                                    union_box = (
+                                        min(sp1_r[0], sp2_r[0]),
+                                        min(sp1_r[1], sp2_r[1]),
+                                        max(sp1_r[2], sp2_r[2]),
+                                        max(sp1_r[3], sp2_r[3]),
+                                    )
+                                    best_touch_pair = (t1, t2, union_box)
 
                 if best_pair is not None:
                     overlap_count += 1
@@ -802,6 +825,17 @@ def audit_pdf(
                             rule="VIS-TEXT-OVERLAP",
                             message=f"Severe text overlap ({best_ov*100:.0f}%): '{best_pair[0][:26]}' <-> '{best_pair[1][:26]}'.",
                             bbox=best_pair[2],
+                        )
+                elif best_touch_pair is not None:
+                    touch_count += 1
+                    if touch_count <= 2:
+                        _add_finding(
+                            findings,
+                            item=item_id,
+                            severity="WARN",
+                            rule="VIS-TEXT-TOUCH",
+                            message=f"Tight cross-block text touch ({best_touch_ov*100:.0f}%): '{best_touch_pair[0][:26]}' <-> '{best_touch_pair[1][:26]}'.",
+                            bbox=best_touch_pair[2],
                         )
 
         # 5. Embedded image checks: aspect distortion (FAIL), low effective DPI (WARN), text-image overlap (WARN)

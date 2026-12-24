@@ -1145,6 +1145,17 @@ class TestAuditVisual(unittest.TestCase):
             self.assertIn("VIS-TEXT-VECTOR-OVERLAP", p1_rules, rep_vec["items"][0]["findings"])
             self.assertNotIn("VIS-TEXT-VECTOR-OVERLAP", p2_rules, rep_vec["items"][1]["findings"])
 
+            # 6. Subtle cross-block floating label touch (~15% raw overlap) MUST trigger WARN: VIS-TEXT-TOUCH
+            touch_pdf = d / "label_touch.pdf"
+            doc_tc = pymupdf.open()
+            ptc = doc_tc.new_page(width=400, height=200)
+            ptc.insert_text((80, 100), "Electric field label", fontsize=10)
+            ptc.insert_text((100, 109.5), "Gen 2", fontsize=10)
+            doc_tc.save(touch_pdf)
+            doc_tc.close()
+            rep_tc = self.mod.run_audit([touch_pdf], profile="doc", use_cache=False)
+            self.assertIn("VIS-TEXT-TOUCH", {f["rule"] for f in rep_tc["findings"]}, rep_tc["findings"])
+
 
 if __name__ == "__main__":
     unittest.main()
