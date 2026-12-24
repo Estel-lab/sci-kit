@@ -6,83 +6,105 @@
   title: "",
   subtitle: none,
   meta: none,
+  cjk-serif: "Noto Serif CJK SC",
+  cjk-sans: "Noto Sans CJK SC",
   body,
 ) = {
+  let f-serif = ("Times New Roman", "Liberation Serif", cjk-serif, "Noto Serif CJK SC", "SimSun", "Droid Sans Fallback")
+  let f-sans = ("Times New Roman", "Liberation Sans", cjk-sans, "Noto Sans CJK SC", "SimHei", "Droid Sans Fallback")
+  let f-mono = ("DejaVu Sans Mono", "Noto Sans Mono CJK SC", "Liberation Mono")
+
   set document(title: title)
   set page(
     paper: "a4",
     margin: (top: 2.54cm, bottom: 2.54cm, left: 3.17cm, right: 3.17cm),
     numbering: "1",
-    footer: context align(center, text(size: 9pt, font: ("Liberation Serif", "SimSun"))[#counter(page).display("1")]),
+    footer: context align(center, text(size: 9pt, font: f-serif)[#counter(page).display("1")]),
   )
 
-  // Body: 小四 12pt 宋体 + Times New Roman / Liberation Serif, 两端对齐, 首行缩进 2 字符
+  // Body: 小四 12pt 思源宋体/宋体 + Times New Roman, 两端对齐, 首行缩进 2 字符, 统一行框边界防中英+公式行高抖动
   set text(
-    font: ("Liberation Serif", "SimSun"),
+    font: f-serif,
     size: 12pt,
     lang: "zh",
     region: "CN",
     fill: black,
+    top-edge: "ascender",
+    bottom-edge: "descender",
   )
   set par(
     justify: true,
-    leading: 0.9em,
-    spacing: 0.9em,
+    leading: 0.58em,
+    spacing: 0.68em,
     first-line-indent: (amount: 2em, all: true),
   )
+  set list(indent: 1em, spacing: 0.72em, tight: false)
+  set enum(indent: 1em, spacing: 0.72em, tight: false)
+
+  // Auto fake-bold only for single-weight CJK serif fonts like SimSun (Noto Serif CJK SC has native Bold)
+  show strong: it => {
+    if cjk-serif in ("SimSun", "NSimSun") {
+      show regex("[\p{sc=Han}《》〈〉「」『』【】（）〔〕，。、；：！？“”‘’—…]+"): set text(stroke: 0.028em)
+      it
+    } else {
+      it
+    }
+  }
 
   // Equations: right-aligned numbering (1), (2), ...
   set math.equation(numbering: "(1)")
   show math.equation.where(block: true): set block(above: 10pt, below: 10pt)
 
-  // Headings: H1 四号(14pt) 黑体加粗居中; H2/H3 小四(12pt) 黑体左对齐
+  // Headings: H1 四号(14pt) 黑体加粗居中; H2/H3 小四(12pt) 黑体左对齐; sticky 防孤标题
+  // Strict vertical hierarchy: intra-line (~7pt) < H3 below (8pt) < H2 below (10pt) < H1 below (14pt) < above
   set heading(numbering: "1.1")
   show heading.where(level: 1): it => {
     set align(center)
-    set par(first-line-indent: 0pt, leading: 0.65em)
-    block(above: 24pt, below: 18pt, sticky: true)[
-      #text(font: ("Liberation Serif", "SimHei"), size: 14pt, weight: "bold")[#it]
+    set par(first-line-indent: 0pt, leading: 0.50em)
+    block(above: 22pt, below: 14pt, sticky: true)[
+      #text(font: f-sans, size: 14pt, weight: "bold")[#it]
     ]
   }
   show heading.where(level: 2): it => {
     set align(left)
-    set par(first-line-indent: 0pt, leading: 0.65em)
-    block(above: 24pt, below: 6pt, sticky: true)[
-      #text(font: ("Liberation Serif", "SimHei"), size: 12pt, weight: "regular")[#it]
+    set par(first-line-indent: 0pt, leading: 0.50em)
+    block(above: 18pt, below: 10pt, sticky: true)[
+      #text(font: f-sans, size: 12pt, weight: "bold")[#it]
     ]
   }
   show heading.where(level: 3): it => {
     set align(left)
-    set par(first-line-indent: 0pt, leading: 0.65em)
-    block(above: 12pt, below: 6pt, sticky: true)[
-      #text(font: ("Liberation Serif", "SimHei"), size: 12pt, weight: "regular")[#it]
+    set par(first-line-indent: 0pt, leading: 0.50em)
+    block(above: 14pt, below: 8pt, sticky: true)[
+      #text(font: f-sans, size: 12pt, weight: "medium")[#it]
     ]
   }
 
-  // Captions: 五号(10.5pt) 宋体加粗居中
+  // Captions: 国标/UCAS 规范 — 表题居上、图题居下，五号(10.5pt) 宋体加粗居中
+  show figure.where(kind: table): set figure.caption(position: top)
   show figure.caption: it => {
-    set par(first-line-indent: 0pt)
+    set par(first-line-indent: 0pt, leading: 0.48em)
     text(size: 10.5pt, weight: "bold")[#it]
   }
 
   // Inline & block code
-  show raw.where(block: false): set text(font: ("DejaVu Sans Mono", "SimSun"), size: 10pt)
+  show raw.where(block: false): set text(font: f-mono, size: 10pt)
   show raw.where(block: true): it => block(
     width: 100%,
     inset: 8pt,
     radius: 2pt,
     fill: luma(246),
     stroke: 0.5pt + luma(210),
-    text(font: ("DejaVu Sans Mono", "SimSun"), size: 9.5pt)[#it],
+    text(font: f-mono, size: 9.5pt)[#it],
   )
 
   // Clean no-cover title block
   if title != "" {
     align(center)[
       #set par(first-line-indent: 0pt)
-      #text(font: ("Liberation Serif", "SimHei"), size: 16pt, weight: "bold")[#title]
+      #text(font: f-sans, size: 16pt, weight: "bold")[#title]
       #if subtitle != none {
-        v(4pt)
+        v(5pt)
         text(size: 11pt, fill: luma(70))[#subtitle]
       }
       #if meta != none {
@@ -99,7 +121,7 @@
 // Helper for UCAS classic three-line table (1.5pt top/bottom, 0.75pt header-bottom, no vertical rules)
 #let three-line-table(columns: auto, align: center, header: (), ..cells) = {
   set text(size: 10.5pt)
-  set par(first-line-indent: 0pt, leading: 0.65em)
+  set par(first-line-indent: 0pt, leading: 0.45em)
   table(
     columns: columns,
     align: align,
