@@ -471,6 +471,8 @@ class TestPanDocxPipeline(unittest.TestCase):
                 out_pdf = Path(td) / (tmpl.stem + ".pdf")
                 res = subprocess.run([typst_bin, "compile", str(tmpl), str(out_pdf)], capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, f"typst compile {rel} failed:\n{res.stdout}\n{res.stderr}")
+                warns = [ln for ln in res.stderr.splitlines() if ln.lstrip().lower().startswith("warning:")]
+                self.assertEqual(warns, [], f"typst compile {rel} emitted warnings:\n{res.stderr}")
                 self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 2000)
 
 
@@ -872,29 +874,30 @@ class TestAuditVisual(unittest.TestCase):
     def test_clean_templates_pass_zero_false_positives(self) -> None:
         if not self.has_deps:
             self.skipTest("pymupdf/PIL/numpy not installed")
-        rep_slide = self.mod.run_audit(
-            [REPO_ROOT / "templates/touying_talk.pdf"],
-            profile="slide",
-            use_cache=False,
-        )
-        self.assertEqual(rep_slide["verdict"], "PASS", rep_slide["findings"])
-        self.assertEqual(rep_slide["recommended_subagent_model"], "flash")
+        import shutil
 
-        rep_doc = self.mod.run_audit(
-            [REPO_ROOT / "templates/ucas_note.pdf"],
-            profile="doc",
-            use_cache=False,
-        )
-        self.assertEqual(rep_doc["verdict"], "PASS", rep_doc["findings"])
-        self.assertEqual(rep_doc["recommended_subagent_model"], "flash")
+        typst_bin = shutil.which("typst") or str(Path.home() / ".local/bin/typst")
+        with tempfile.TemporaryDirectory() as td:
+            def _fresh_or_static(stem: str) -> Path:
+                typ_p = REPO_ROOT / "templates" / f"{stem}.typ"
+                if Path(typst_bin).is_file() and typ_p.is_file():
+                    out_p = Path(td) / f"{stem}.pdf"
+                    res = subprocess.run([typst_bin, "compile", str(typ_p), str(out_p)], capture_output=True, text=True)
+                    self.assertEqual(res.returncode, 0, f"Failed to compile {typ_p.name}:\n{res.stderr}")
+                    return out_p
+                return REPO_ROOT / "templates" / f"{stem}.pdf"
 
-        rep_modern = self.mod.run_audit(
-            [REPO_ROOT / "templates/modern_report.pdf"],
-            profile="doc",
-            use_cache=False,
-        )
-        self.assertEqual(rep_modern["verdict"], "PASS", rep_modern["findings"])
-        self.assertEqual(rep_modern["recommended_subagent_model"], "flash")
+            rep_slide = self.mod.run_audit([_fresh_or_static("touying_talk")], profile="slide", use_cache=False)
+            self.assertEqual(rep_slide["verdict"], "PASS", rep_slide["findings"])
+            self.assertEqual(rep_slide["recommended_subagent_model"], "flash")
+
+            rep_doc = self.mod.run_audit([_fresh_or_static("ucas_note")], profile="doc", use_cache=False)
+            self.assertEqual(rep_doc["verdict"], "PASS", rep_doc["findings"])
+            self.assertEqual(rep_doc["recommended_subagent_model"], "flash")
+
+            rep_modern = self.mod.run_audit([_fresh_or_static("modern_report")], profile="doc", use_cache=False)
+            self.assertEqual(rep_modern["verdict"], "PASS", rep_modern["findings"])
+            self.assertEqual(rep_modern["recommended_subagent_model"], "flash")
 
     def test_pdf_defects_and_incremental_cache_lifecycle(self) -> None:
         if not self.has_deps:
@@ -1178,6 +1181,24 @@ class TestAuditVisual(unittest.TestCase):
             doc_rh.close()
             rep_rh = self.mod.run_audit([rhythm_pdf], profile="doc", use_cache=False)
             self.assertIn("VIS-SPACING-INVERSION", {f["rule"] for f in rep_rh["findings"]}, rep_rh["findings"])
+
+            # 8. Heading with less space above than below (Gestalt grouping inversion) + --dump-page diagnostic
+            inv_pdf = d / "heading_above_lt_below.pdf"
+            doc_iv = pymupdf.open()
+            piv = doc_iv.new_page(width=595, height=842)
+            piv.insert_text((72, 120), "Preceding body paragraph line one with normal full width.", fontsize=10)
+            piv.insert_text((72, 136), "Preceding body paragraph line two right above heading.", fontsize=10)
+            piv.insert_text((72, 154), "1.4 Inverted Proximity Heading", fontsize=12)
+            piv.insert_text((72, 180), "Following body paragraph line one placed too far below.", fontsize=10)
+            piv.insert_text((72, 196), "Following body paragraph line two with normal spacing.", fontsize=10)
+            piv.insert_text((72, 212), "Following body paragraph line three with normal spacing.", fontsize=10)
+            doc_iv.save(inv_pdf)
+            doc_iv.close()
+            rep_iv = self.mod.run_audit([inv_pdf], profile="doc", use_cache=False)
+            self.assertIn("VIS-SPACING-INVERSION", {f["rule"] for f in rep_iv["findings"]}, rep_iv["findings"])
+            dump_txt = self.mod.dump_pdf_page(inv_pdf, 1)
+            self.assertIn("1.4 Inverted Proximity Heading", dump_txt)
+            self.assertIn("Fonts (", dump_txt)
 
 
 if __name__ == "__main__":
