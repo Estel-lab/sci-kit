@@ -252,13 +252,306 @@ def _add_finding(
     severity: str,
     rule: str,
     message: str,
+    bbox: tuple[float, float, float, float] | None = None,
 ) -> None:
-    findings.append({
+    entry: dict[str, Any] = {
         "item": item,
         "severity": severity,
         "rule": rule,
         "message": message,
-    })
+    }
+    if bbox is not None:
+        entry["bbox"] = [round(float(v), 1) for v in bbox]
+    findings.append(entry)
+
+
+MATH_FONT_TOKENS = (
+    "math",
+    "cmmi",
+    "cmsy",
+    "cmex",
+    "stix",
+    "latinmodernmath",
+    "newcmmath",
+    "cambria",
+    "xits",
+    "asana",
+    "euler",
+    "symbol",
+    "texgyremath",
+)
+
+
+def _is_math_font(font_name: str) -> bool:
+    fl = (font_name or "").lower()
+    return any(tok in fl for tok in MATH_FONT_TOKENS)
+
+
+def _has_math_ink_collision(
+    page: Any,
+    box_a: tuple[float, float, float, float],
+    box_b: tuple[float, float, float, float],
+) -> bool:
+    """Verify whether two overlapping math-font span boxes actually collide in rendered ink.
+
+    Math fonts (NewCMMath, STIX, CambriaMath) have tall metric boxes that make stacked
+    fractions and sub/superscripts overlap in bbox coordinates even when visually separated.
+    Checking the Y-projection of actual ink inside the union strip separates true collisions
+    from clean stacked math with a horizontal whitespace gap or thin fraction bar.
+    """
+    import numpy as np
+
+    pymupdf = _import_pymupdf()
+    ix0 = max(box_a[0], box_b[0])
+    iy0 = max(box_a[1], box_b[1])
+    ix1 = min(box_a[2], box_b[2])
+    iy1 = min(box_a[3], box_b[3])
+    if ix1 - ix0 < 1.0 or iy1 - iy0 < 1.0:
+        return False
+
+    # Inspect the horizontal overlap x-strip across the vertical union of both spans
+    uy0 = max(0.0, min(box_a[1], box_b[1]) - 0.5)
+    uy1 = min(float(page.rect.height), max(box_a[3], box_b[3]) + 0.5)
+    ux0 = max(0.0, ix0 - 0.5)
+    ux1 = min(float(page.rect.width), ix1 + 0.5)
+    if ux1 - ux0 < 1.0 or uy1 - uy0 < 2.0:
+        return False
+
+    clip = pymupdf.Rect(ux0, uy0, ux1, uy1)
+    pix = page.get_pixmap(dpi=144, clip=clip, alpha=False)
+    if pix.width < 2 or pix.height < 4:
+        return False
+    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+    dark = np.any(arr < 225, axis=-1)
+    row_has_ink = dark.any(axis=1)
+    ink_rows = np.where(row_has_ink)[0]
+    if ink_rows.size < 3:
+        return False
+
+    # Count distinct vertical ink bands separated by >= 1 completely white pixel row
+    first, last = int(ink_rows[0]), int(ink_rows[-1])
+    inner = row_has_ink[first : last + 1]
+    white_gaps = int(np.sum(~inner))
+    if white_gaps >= 1:
+        # Distinct stacked ink bands (e.g. numerator / fraction rule / denominator) -> not colliding
+        return False
+
+    # Single contiguous ink band: confirm significant overlap of vertical span centers
+    ca = 0.5 * (box_a[1] + box_a[3])
+    cb = 0.5 * (box_b[1] + box_b[3])
+    min_h = max(1.0, min(box_a[3] - box_a[1], box_b[3] - box_b[1]))
+    return abs(ca - cb) < 0.45 * min_h
+
+
+def _segment_intersects_rect(
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    rect: tuple[float, float, float, float],
+) -> bool:
+    """Exact Liang-Barsky test for whether line segment p1->p2 intersects axis-aligned rect."""
+    x0, y0, x1, y1 = rect
+    dx = p2[0] - p1[0]
+    dy = p2[1] - p1[1]
+    t0, t1 = 0.0, 1.0
+    for p, q in (
+        (-dx, p1[0] - x0),
+        (dx, x1 - p1[0]),
+        (-dy, p1[1] - y0),
+        (dy, y1 - p1[1]),
+    ):
+        if abs(p) < 1e-9:
+            if q < 0.0:
+                return False
+        else:
+            r = q / p
+            if p < 0.0:
+                if r > t1:
+                    return False
+                if r > t0:
+                    t0 = r
+            else:
+                if r < t0:
+                    return False
+                if r < t1:
+                    t1 = r
+    # Require non-trivial interior penetration (not merely grazing a corner)
+    if t1 < t0:
+        return False
+    ix0 = p1[0] + t0 * dx
+    iy0 = p1[1] + t0 * dy
+    ix1 = p1[0] + t1 * dx
+    iy1 = p1[1] + t1 * dy
+    seg_len_in = math.hypot(ix1 - ix0, iy1 - iy0)
+    return seg_len_in >= 2.0
+
+
+def _extract_stroke_segments(drawing: dict[str, Any]) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """Flatten a PyMuPDF drawing's stroked primitives into line segments."""
+    segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for it in drawing.get("items", []):
+        kind = it[0]
+        if kind == "l":
+            p1, p2 = it[1], it[2]
+            segs.append(((float(p1.x), float(p1.y)), (float(p2.x), float(p2.y))))
+        elif kind == "c":
+            # Approximate cubic Bezier with 4 chords (fast and accurate for curve collision)
+            p0, p1, p2, p3 = it[1], it[2], it[3], it[4]
+            pts = []
+            for k in range(5):
+                t = k / 4.0
+                mt = 1.0 - t
+                x = mt**3 * p0.x + 3 * mt**2 * t * p1.x + 3 * mt * t**2 * p2.x + t**3 * p3.x
+                y = mt**3 * p0.y + 3 * mt**2 * t * p1.y + 3 * mt * t**2 * p2.y + t**3 * p3.y
+                pts.append((float(x), float(y)))
+            for a, b in zip(pts, pts[1:]):
+                segs.append((a, b))
+        elif kind == "re":
+            r = it[1]
+            rx0, ry0, rx1, ry1 = float(r.x0), float(r.y0), float(r.x1), float(r.y1)
+            segs.extend([
+                ((rx0, ry0), (rx1, ry0)),
+                ((rx1, ry0), (rx1, ry1)),
+                ((rx1, ry1), (rx0, ry1)),
+                ((rx0, ry1), (rx0, ry0)),
+            ])
+        elif kind == "qu":
+            q = it[1]
+            pts = [(float(p.x), float(p.y)) for p in (q.ul, q.ur, q.lr, q.ll)]
+            for idx in range(4):
+                segs.append((pts[idx], pts[(idx + 1) % 4]))
+    return segs
+
+
+def _is_light_rgb(col: Any, min_thresh: float = 0.86) -> bool:
+    if col is None:
+        return True
+    if isinstance(col, (int, float)):
+        return float(col) >= min_thresh
+    if isinstance(col, (tuple, list)) and col:
+        return min(float(c) for c in col[:3]) >= min_thresh
+    return False
+
+
+def _detect_text_vector_overlaps(
+    drawings: list[dict[str, Any]],
+    lines_info: list[Any],
+    *,
+    item_id: str,
+    pw: float,
+    ph: float,
+) -> list[dict[str, Any]]:
+    """Detect visible stroked vector paths (SVG curves, dividers, spines) slicing through text interiors.
+
+    Guards against false positives:
+      - Shrinks text boxes vertically by 22% top/bottom so underlines, fraction bars & table rules never trigger.
+      - Respects paint order (`seqno`): opaque light-colored halo rectangles drawn AFTER a stroke mask it out.
+      - Ignores filled background boxes/cards, tiny tick marks (<10 pt), and faint gridlines.
+      - Uses exact segment-vs-AABB intersection rather than coarse curve outer bounding boxes.
+    """
+    if not drawings or not lines_info:
+        return []
+
+    # Collect opaque light-fill halo boxes with their paint order index
+    halos: list[tuple[int, tuple[float, float, float, float]]] = []
+    stroke_paths: list[tuple[int, tuple[float, float, float, float], list[tuple[tuple[float, float], tuple[float, float]]]]] = []
+
+    for idx, d in enumerate(drawings):
+        seq = int(d.get("seqno", idx))
+        dr_r = d.get("rect")
+        if dr_r is None:
+            continue
+        rbox = (float(dr_r.x0), float(dr_r.y0), float(dr_r.x1), float(dr_r.y1))
+        fill = d.get("fill")
+        fill_op = float(d.get("fill_opacity", 1.0) if d.get("fill_opacity") is not None else 1.0)
+        if fill is not None and fill_op >= 0.70 and _is_light_rgb(fill, min_thresh=0.90):
+            # Track white/near-white callout halo boxes (ignore full-page background canvases)
+            rw, rh = rbox[2] - rbox[0], rbox[3] - rbox[1]
+            if rw >= 8.0 and rh >= 6.0 and rw * rh < 0.60 * (pw * ph):
+                halos.append((seq, rbox))
+
+        col = d.get("color")
+        width = float(d.get("width") or 0.0)
+        stroke_op = float(d.get("stroke_opacity", 1.0) if d.get("stroke_opacity") is not None else 1.0)
+        if col is None or width < 0.40 or stroke_op < 0.25:
+            continue
+        # Skip white/near-white strokes and faint thin gridlines
+        if _is_light_rgb(col, min_thresh=0.88) or (width < 0.70 and _is_light_rgb(col, min_thresh=0.78)):
+            continue
+        # Skip filled shapes/cards/markers (focus on pure curves, dividers, frames, arrows)
+        if fill is not None:
+            continue
+        segs = _extract_stroke_segments(d)
+        if not segs:
+            continue
+        total_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in segs)
+        if total_len < 10.0:
+            continue
+        stroke_paths.append((seq, rbox, segs))
+
+    if not stroke_paths:
+        return []
+
+    findings: list[dict[str, Any]] = []
+    hits = 0
+    for _, _, r1, t1, _, _, sp_list in lines_info:
+        if len(t1.replace(" ", "")) < 2:
+            continue
+        # Skip pure math-font lines (radical signs, integral bars, overbars are drawn as vector strokes)
+        if sp_list and all(_is_math_font(sp[3]) for sp in sp_list):
+            continue
+        # Shrink text bbox vertically so underlines, strikethrough-adjacent rules & tight table borders don't trigger
+        lx0, ly0, lx1, ly1 = r1
+        lw, lh = lx1 - lx0, ly1 - ly0
+        if lw < 6.0 or lh < 5.0:
+            continue
+        inner = (lx0 + 1.0, ly0 + lh * 0.24, lx1 - 1.0, ly1 - lh * 0.24)
+        if inner[2] <= inner[0] or inner[3] <= inner[1]:
+            continue
+
+        hit_found = False
+        for seq, pbox, segs in stroke_paths:
+            # Coarse AABB reject
+            if pbox[2] < inner[0] or pbox[0] > inner[2] or pbox[3] < inner[1] or pbox[1] > inner[3]:
+                continue
+            # If an opaque white halo drawn AFTER this stroke covers the text interior, skip
+            if any(
+                h_seq > seq and _rect_overlap_fraction_of_a(inner, hbox) >= 0.80
+                for h_seq, hbox in halos
+            ):
+                continue
+            if any(_segment_intersects_rect(a, b, inner) for a, b in segs):
+                hit_found = True
+                break
+
+        if hit_found:
+            hits += 1
+            if hits <= 2:
+                _add_finding(
+                    findings,
+                    item=item_id,
+                    severity="WARN",
+                    rule="VIS-TEXT-VECTOR-OVERLAP",
+                    message=(
+                        f"Text '{t1[:28]}' is crossed by a stroked vector path/curve/divider "
+                        "(add a white halo box or reposition label)."
+                    ),
+                    bbox=r1,
+                )
+    return findings
+
+
+def _cluster_visual_rows(y_mids: list[float], tol_pt: float = 4.5) -> int:
+    """Count distinct horizontal visual rows by clustering nearby y-midpoints."""
+    if not y_mids:
+        return 0
+    ys = sorted(y_mids)
+    rows = 1
+    anchor = ys[0]
+    for y in ys[1:]:
+        if y - anchor > tol_pt:
+            rows += 1
+            anchor = y
+    return rows
 
 
 def audit_pdf(
@@ -316,14 +609,27 @@ def audit_pdf(
             )
 
         # Collect lines & check tofu, clipping, small font
-        # Line tuple: (block_idx, shrunk_bbox, raw_bbox, text, min_size, max_size)
-        lines_info: list[tuple[int, tuple[float, float, float, float], tuple[float, float, float, float], str, float, float]] = []
+        # Line tuple: (block_idx, shrunk_bbox, raw_bbox, text, min_size, max_size, span_entries)
+        # Span entry: (shrunk_bbox, raw_bbox, text, font, size)
+        lines_info: list[
+            tuple[
+                int,
+                tuple[float, float, float, float],
+                tuple[float, float, float, float],
+                str,
+                float,
+                float,
+                list[tuple[tuple[float, float, float, float], tuple[float, float, float, float], str, str, float]],
+            ]
+        ] = []
         tofu_hits: list[str] = []
-        clip_hits: list[str] = []
+        clip_hits: list[tuple[str, tuple[float, float, float, float]]] = []
         small_font_hits: list[str] = []
         margin_tight_hits: list[str] = []
         body_chars = 0
-        body_lines = 0
+        body_y_mids: list[float] = []
+        body_sizes: list[float] = []
+        body_line_records: list[tuple[float, float, float, str]] = []  # (y0, y1, max_sz, text)
 
         for b_idx, blk in enumerate(tdict.get("blocks", [])):
             if blk.get("type", 0) != 0:
@@ -352,7 +658,9 @@ def audit_pdf(
                 in_body_band = (ph * 0.08 <= y_mid <= ph * 0.90)
                 if in_body_band:
                     body_chars += len(ln_text.replace(" ", ""))
-                    body_lines += 1
+                    body_y_mids.append(y_mid)
+                    body_sizes.append(max_sz)
+                    body_line_records.append((y0, y1, max_sz, ln_text))
 
                 # 2. Missing glyph / tofu check (FAIL)
                 for sp in spans:
@@ -364,7 +672,12 @@ def audit_pdf(
                 # 3. Canvas clipping check (FAIL)
                 clip_tol = 2.5
                 if x0 < -clip_tol or y0 < -clip_tol or x1 > pw + clip_tol or y1 > ph + clip_tol:
-                    clip_hits.append(f"'{ln_text[:28]}' ({x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f} vs {pw:.0f}x{ph:.0f})")
+                    clip_hits.append(
+                        (
+                            f"'{ln_text[:28]}' ({x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f} vs {pw:.0f}x{ph:.0f})",
+                            (max(0.0, x0), max(0.0, y0), min(pw, x1), min(ph, y1)),
+                        )
+                    )
 
                 # Tight margin warning on docs (WARN)
                 if eff_profile == "doc" and in_body_band:
@@ -381,12 +694,33 @@ def audit_pdf(
                             small_font_hits.append(f"'{st[:24]}' ({ssz:.1f} pt)")
                             break
 
+                # Build span-level boxes for accurate overlap detection (prevents false positives on stacked math fractions)
+                span_entries: list[
+                    tuple[tuple[float, float, float, float], tuple[float, float, float, float], str, str, float]
+                ] = []
+                for sp in spans:
+                    st = (sp.get("text") or "").strip()
+                    sb = sp.get("bbox")
+                    if not st or not sb or len(sb) != 4:
+                        continue
+                    sx0, sy0, sx1, sy1 = (float(sb[0]), float(sb[1]), float(sb[2]), float(sb[3]))
+                    sw, sh = sx1 - sx0, sy1 - sy0
+                    if sw <= 0.5 or sh <= 0.5:
+                        continue
+                    sv_pad = sh * 0.14
+                    sh_pad = min(1.0, sw * 0.03)
+                    sshrunk = (sx0 + sh_pad, sy0 + sv_pad, sx1 - sh_pad, sy1 - sv_pad)
+                    if sshrunk[2] > sshrunk[0] and sshrunk[3] > sshrunk[1]:
+                        span_entries.append(
+                            (sshrunk, (sx0, sy0, sx1, sy1), st, str(sp.get("font", "")), float(sp.get("size", 10.0)))
+                        )
+
                 # Vertically shrink line bbox slightly to avoid harmless ascender/descender tight-leading overlap
                 v_pad = lh * 0.14
                 h_pad = min(1.5, lw * 0.02)
                 shrunk = (x0 + h_pad, y0 + v_pad, x1 - h_pad, y1 - v_pad)
                 if shrunk[2] > shrunk[0] and shrunk[3] > shrunk[1]:
-                    lines_info.append((b_idx, shrunk, (x0, y0, x1, y1), ln_text, min_sz, max_sz))
+                    lines_info.append((b_idx, shrunk, (x0, y0, x1, y1), ln_text, min_sz, max_sz, span_entries))
 
         if tofu_hits:
             _add_finding(
@@ -402,7 +736,8 @@ def audit_pdf(
                 item=item_id,
                 severity="FAIL",
                 rule="VIS-CLIP",
-                message=f"Text extends past page bounds: {'; '.join(clip_hits[:3])}.",
+                message=f"Text extends past page bounds: {'; '.join(h[0] for h in clip_hits[:3])}.",
+                bbox=clip_hits[0][1],
             )
         if margin_tight_hits:
             _add_finding(
@@ -421,20 +756,43 @@ def audit_pdf(
                 message=f"Small slide body text (<8.0 pt): {', '.join(small_font_hits[:3])}.",
             )
 
-        # 4. Severe text-on-text overlap check (FAIL)
+        # 4. Severe text-on-text overlap check (FAIL) — verified at span level + math ink-gap check
         overlap_count = 0
         for i in range(len(lines_info)):
-            b1, s1, r1, t1, _, _ = lines_info[i]
+            b1, s1, r1, t1, _, _, sp_list1 = lines_info[i]
             for j in range(i + 1, len(lines_info)):
-                b2, s2, r2, t2, _, _ = lines_info[j]
+                b2, s2, r2, t2, _, _, sp_list2 = lines_info[j]
                 # Skip identical duplicate drop-shadow / bold-stroke PDF tricks at exact same origin
                 if t1 == t2 and abs(r1[0] - r2[0]) < 1.5 and abs(r1[1] - r2[1]) < 1.5:
                     continue
-                # Skip tiny single/two-char math fragments inside the same block (e.g. stacked limits/fractions)
-                if b1 == b2 and (len(t1) <= 2 or len(t2) <= 2):
+                # Fast coarse line-level pre-filter
+                if _rect_overlap_ratio(s1, s2) <= 0.25:
                     continue
-                ov = _rect_overlap_ratio(s1, s2)
-                if ov > 0.25:
+                # Span-level confirmation eliminates PyMuPDF merged line-box false positives on math fractions
+                best_ov = 0.0
+                best_pair: tuple[str, str, tuple[float, float, float, float]] | None = None
+                for sp1_s, sp1_r, sp1_t, sp1_f, sp1_sz in sp_list1:
+                    for sp2_s, sp2_r, sp2_t, sp2_f, sp2_sz in sp_list2:
+                        if sp1_t == sp2_t and abs(sp1_r[0] - sp2_r[0]) < 1.5 and abs(sp1_r[1] - sp2_r[1]) < 1.5:
+                            continue
+                        sov = _rect_overlap_ratio(sp1_s, sp2_s)
+                        if sov <= 0.25:
+                            continue
+                        # Skip harmless sub/superscript or stacked fraction math fonts unless actual pixels collide
+                        if _is_math_font(sp1_f) and _is_math_font(sp2_f):
+                            if not _has_math_ink_collision(page, sp1_r, sp2_r):
+                                continue
+                        if sov > best_ov:
+                            best_ov = sov
+                            union_box = (
+                                min(sp1_r[0], sp2_r[0]),
+                                min(sp1_r[1], sp2_r[1]),
+                                max(sp1_r[2], sp2_r[2]),
+                                max(sp1_r[3], sp2_r[3]),
+                            )
+                            best_pair = (sp1_t, sp2_t, union_box)
+
+                if best_pair is not None:
                     overlap_count += 1
                     if overlap_count <= 2:
                         _add_finding(
@@ -442,7 +800,8 @@ def audit_pdf(
                             item=item_id,
                             severity="FAIL",
                             rule="VIS-TEXT-OVERLAP",
-                            message=f"Severe text overlap ({ov*100:.0f}%): '{t1[:26]}' <-> '{t2[:26]}'.",
+                            message=f"Severe text overlap ({best_ov*100:.0f}%): '{best_pair[0][:26]}' <-> '{best_pair[1][:26]}'.",
+                            bbox=best_pair[2],
                         )
 
         # 5. Embedded image checks: aspect distortion (FAIL), low effective DPI (WARN), text-image overlap (WARN)
@@ -472,6 +831,7 @@ def audit_pdf(
                         severity="FAIL",
                         rule="VIS-IMG-DISTORT",
                         message=f"Embedded image stretched by {rel_err*100:.1f}% (natural {w_px}x{h_px} vs rendered {iw:.0f}x{ih:.0f} pt).",
+                        bbox=(ix0, iy0, ix1, iy1),
                     )
                 if iw >= 24.0 and ih >= 24.0 and w_px >= 32 and h_px >= 32:
                     eff_dpi = min(w_px / (iw / 72.0), h_px / (ih / 72.0))
@@ -482,12 +842,13 @@ def audit_pdf(
                             severity="WARN",
                             rule="VIS-IMG-LOW-DPI",
                             message=f"Embedded image effective resolution is {eff_dpi:.0f} DPI (< {min_dpi_thresh:.0f} DPI for {eff_profile}).",
+                            bbox=(ix0, iy0, ix1, iy1),
                         )
 
         # Text vs image occlusion (WARN)
         if img_boxes_nonbg:
             txt_img_hits = 0
-            for _, s1, _, t1, _, _ in lines_info:
+            for _, s1, r1, t1, _, _, _ in lines_info:
                 if len(t1) < 3:
                     continue
                 for ibox in img_boxes_nonbg:
@@ -500,30 +861,94 @@ def audit_pdf(
                                 severity="WARN",
                                 rule="VIS-TEXT-IMG-OVERLAP",
                                 message=f"Text '{t1[:28]}' overlaps an embedded image box (verify intentional callout vs collision).",
+                                bbox=r1,
                             )
                         break
 
+        # 5b. Text vs stroked vector path/curve/divider collision (WARN; catches SVG/Matplotlib label collisions)
+        try:
+            page_drawings = page.get_drawings()
+        except Exception:
+            page_drawings = []
+        findings.extend(
+            _detect_text_vector_overlaps(
+                page_drawings,
+                lines_info,
+                item_id=item_id,
+                pw=pw,
+                ph=ph,
+            )
+        )
+
         # 6. Profile-specific heuristics (WARN)
-        if eff_profile == "doc" and n_pages >= 2 and p_num == n_pages and not img_infos:
-            if 0 < body_lines <= 4:
-                body_ys = [r[3] for _, _, r, _, _, _ in lines_info if ph * 0.08 <= 0.5 * (r[1] + r[3]) <= ph * 0.90]
-                if body_ys and (max(body_ys) - ph * 0.08) / ph < 0.14:
+        visual_rows = _cluster_visual_rows(body_y_mids)
+        if eff_profile == "doc" and n_pages >= 2:
+            # Detect embedded vector figures (e.g. Typst/Matplotlib SVG plots) so figure-only pages aren't flagged sparse
+            has_vector_figure = False
+            if not img_infos:
+                n_big_paths = 0
+                for dr in page_drawings:
+                    dr_r = dr.get("rect")
+                    if dr_r is None:
+                        continue
+                    dw, dh = float(dr_r.width), float(dr_r.height)
+                    if dw >= 45.0 and dh >= 45.0 and dw * dh < 0.85 * page_area:
+                        n_big_paths += 1
+                        if n_big_paths >= 3:
+                            has_vector_figure = True
+                            break
+            has_visual_figure = bool(img_infos) or has_vector_figure
+
+            body_ys = [r[1] for r in body_line_records]
+            max_body_sz = max(body_sizes) if body_sizes else 10.0
+            if not has_visual_figure and 0 < visual_rows <= 4 and body_ys:
+                used_frac = (max(body_ys) - ph * 0.08) / ph
+                if p_num == n_pages and used_frac < 0.16:
                     _add_finding(
                         findings,
                         item=item_id,
                         severity="WARN",
                         rule="VIS-SPARSE-PAGE",
-                        message=f"Last page has only {body_lines} body line(s) at top — likely an orphan tail page.",
+                        message=f"Last page has only {visual_rows} visual body row(s) at top — likely an orphan tail page.",
+                    )
+                elif 2 <= p_num < n_pages and body_chars < 180 and used_frac < 0.18 and max_body_sz < 18.0:
+                    _add_finding(
+                        findings,
+                        item=item_id,
+                        severity="WARN",
+                        rule="VIS-SPARSE-PAGE",
+                        message=f"Mid-document page {p_num} has only {visual_rows} visual body row(s) ({body_chars} chars) — check unintended pagebreak.",
+                    )
+
+            # Bottom orphan heading check (heading stranded near bottom of non-final page with no following paragraph)
+            if p_num < n_pages and len(body_line_records) >= 4 and body_sizes:
+                prose_sizes = [sz for sz in body_sizes if sz >= 8.5]
+                med_sz = sorted(prose_sizes)[len(prose_sizes) // 2] if prose_sizes else sorted(body_sizes)[len(body_sizes) // 2]
+                last_y0, last_y1, last_sz, last_txt = max(body_line_records, key=lambda rec: rec[1])
+                compact_txt = last_txt.replace(" ", "")
+                if (
+                    last_y0 > ph * 0.80
+                    and last_sz >= max(11.0, med_sz + 1.5)
+                    and 2 <= len(compact_txt) <= 45
+                    and not compact_txt.endswith(("。", "，", "；", ",", ";", "、"))
+                ):
+                    _add_finding(
+                        findings,
+                        item=item_id,
+                        severity="WARN",
+                        rule="VIS-ORPHAN-HEADING",
+                        message=f"Heading '{last_txt[:32]}' ({last_sz:.1f} pt vs {med_sz:.1f} pt body) sits stranded near bottom of page {p_num}.",
+                        bbox=(36.0, last_y0, pw - 36.0, last_y1),
                     )
 
         if eff_profile == "slide":
-            if body_chars > 1000 or body_lines > 26:
+            if body_chars > 1000 or visual_rows > 26:
                 _add_finding(
                     findings,
                     item=item_id,
                     severity="WARN",
                     rule="VIS-DENSE-SLIDE",
-                    message=f"Slide body text looks dense ({body_chars} chars, {body_lines} lines) — check readability / split slide.",
+                    message=f"Slide body text looks dense ({body_chars} chars, {visual_rows} visual rows) — check readability / split slide.",
                 )
 
         fails = sum(1 for f in findings if f["severity"] == "FAIL")
@@ -686,24 +1111,121 @@ def _render_item_pil(item: dict[str, Any], dpi: int = 130) -> Any:
     return Image.open(item["source"]).convert("RGB")
 
 
-def _make_pairwise_tile(ref_im: Any, cand_im: Any, tile_w: int, tile_h: int) -> Any:
-    """Place reference (left) and candidate (right) side by side with contain scaling (no stretching)."""
+def _make_diff_heatmap(ref_im: Any, cand_im: Any, size: int = 256) -> Any:
+    """Create a crisp red-on-white perceptual pixel-diff heatmap between two images."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    def prep(im: Any) -> Any:
+        gray = im.convert("L")
+        contained = ImageOps.contain(gray, (size, size), Image.Resampling.BILINEAR)
+        canvas = Image.new("L", (size, size), 255)
+        canvas.paste(contained, ((size - contained.width) // 2, (size - contained.height) // 2))
+        return np.asarray(canvas, dtype=np.float32)
+
+    a = prep(ref_im)
+    b = prep(cand_im)
+    diff = np.abs(a - b)
+    # Ghosted grayscale reference context + vivid red highlight where |ref - cand| > 12
+    base = (255.0 - (255.0 - b) * 0.22).clip(180, 255)
+    mask = np.clip((diff - 10.0) / 110.0, 0.0, 1.0)
+    r = np.clip(base * (1.0 - mask) + 230.0 * mask, 0, 255).astype(np.uint8)
+    g = np.clip(base * (1.0 - mask) + 32.0 * mask, 0, 255).astype(np.uint8)
+    bl = np.clip(base * (1.0 - mask) + 52.0 * mask, 0, 255).astype(np.uint8)
+    rgb = np.stack([r, g, bl], axis=-1)
+    return Image.fromarray(rgb, mode="RGB")
+
+
+def _make_pairwise_tile(
+    ref_im: Any,
+    cand_im: Any,
+    tile_w: int,
+    tile_h: int,
+    ref_metrics: dict[str, Any] | None = None,
+) -> Any:
+    """Place REF (left), CAND (middle), and DIFF heatmap (right) side by side with contain scaling."""
     from PIL import Image, ImageDraw, ImageOps
 
     canvas = Image.new("RGB", (tile_w, tile_h), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
-    gap = 12
+    gap = 10
     sub_h = max(40, tile_h - 24)
-    half_w = max(40, (tile_w - gap * 3) // 2)
+    col_w = max(40, (tile_w - gap * 4) // 3)
+    diff_im = _make_diff_heatmap(ref_im, cand_im)
 
-    for idx, (lbl, im) in enumerate([("REF", ref_im), ("CAND", cand_im)]):
-        fitted = ImageOps.contain(im.convert("RGB"), (half_w, sub_h), Image.Resampling.LANCZOS)
-        ox = gap + idx * (half_w + gap) + (half_w - fitted.width) // 2
+    diff_lbl = "DIFF"
+    if ref_metrics:
+        diff_lbl = f"DIFF (ncc={ref_metrics.get('ncc', 0):.2f}, edge={ref_metrics.get('edge_corr', 0):.2f})"
+
+    panels = [("REF", ref_im), ("CAND", cand_im), (diff_lbl, diff_im)]
+    for idx, (lbl, im) in enumerate(panels):
+        fitted = ImageOps.contain(im.convert("RGB"), (col_w, sub_h), Image.Resampling.LANCZOS)
+        col_x = gap + idx * (col_w + gap)
+        ox = col_x + (col_w - fitted.width) // 2
         oy = 20 + (sub_h - fitted.height) // 2
         canvas.paste(fitted, (ox, oy))
-        draw.text((gap + idx * (half_w + gap) + 4, 4), lbl, fill=(70, 70, 70))
-    draw.line([(tile_w // 2, 16), (tile_w // 2, tile_h - 6)], fill=(210, 214, 220), width=1)
+        draw.text((col_x + 4, 4), lbl[:44], fill=(70, 70, 70))
+        if idx > 0:
+            sep_x = col_x - gap // 2
+            draw.line([(sep_x, 16), (sep_x, tile_h - 6)], fill=(210, 214, 220), width=1)
     return canvas
+
+
+def _annotate_suspect_image(im: Any, item: dict[str, Any], dpi: int) -> tuple[Any, Any | None]:
+    """Overlay red/amber bounding boxes on suspect findings and optionally build a zoomed ROI crop."""
+    from PIL import ImageDraw
+
+    if item.get("kind") != "pdf_page":
+        return im, None
+    scale = dpi / 72.0
+    bbox_findings = [f for f in item.get("findings", []) if isinstance(f.get("bbox"), list) and len(f["bbox"]) == 4]
+    if not bbox_findings:
+        return im, None
+
+    annotated = im.copy()
+    draw = ImageDraw.Draw(annotated)
+    w, h = annotated.size
+    px_boxes: list[tuple[int, int, int, int]] = []
+    for f in bbox_findings:
+        x0, y0, x1, y1 = f["bbox"]
+        bx0 = max(0, int(round(x0 * scale)) - 4)
+        by0 = max(0, int(round(y0 * scale)) - 4)
+        bx1 = min(w - 1, int(round(x1 * scale)) + 4)
+        by1 = min(h - 1, int(round(y1 * scale)) + 4)
+        if bx1 <= bx0 or by1 <= by0:
+            continue
+        color = (210, 32, 32) if f.get("severity") == "FAIL" else (214, 127, 0)
+        draw.rectangle([bx0, by0, bx1, by1], outline=color, width=3)
+        tag = f.get("rule", "SUSPECT")
+        ty = max(2, by0 - 15)
+        draw.rectangle([bx0, ty, min(w - 1, bx0 + len(tag) * 7 + 8), ty + 14], fill=color)
+        draw.text((bx0 + 4, ty + 1), tag, fill=(255, 255, 255))
+        px_boxes.append((bx0, by0, bx1, by1))
+
+    if not px_boxes:
+        return annotated, None
+
+    # Build a padded ROI crop when the union of offending regions is a focused subset of the page
+    ux0 = max(0, min(b[0] for b in px_boxes) - 80)
+    uy0 = max(0, min(b[1] for b in px_boxes) - 60)
+    ux1 = min(w, max(b[2] for b in px_boxes) + 80)
+    uy1 = min(h, max(b[3] for b in px_boxes) + 60)
+    roi_area = (ux1 - ux0) * (uy1 - uy0)
+    if roi_area < 0.55 * (w * h) and (ux1 - ux0) >= 80 and (uy1 - uy0) >= 50:
+        return annotated, annotated.crop((ux0, uy0, ux1, uy1))
+    return annotated, None
+
+
+def _clean_stale_sheet_outputs(out_dir: Path) -> None:
+    """Remove stale contact_sheet_*.png and suspects/*.png from prior runs before regenerating."""
+    if not out_dir.is_dir():
+        return
+    for old_sheet in out_dir.glob("contact_sheet_*.png"):
+        old_sheet.unlink(missing_ok=True)
+    suspects_dir = out_dir / "suspects"
+    if suspects_dir.is_dir():
+        for old_sp in suspects_dir.glob("*.png"):
+            old_sp.unlink(missing_ok=True)
 
 
 def build_contact_sheets(
@@ -714,7 +1236,7 @@ def build_contact_sheets(
     grid: tuple[int, int],
     dpi: int,
 ) -> tuple[list[str], list[str]]:
-    """Build color-coded contact sheets + full-res suspect crops for selected items."""
+    """Build color-coded contact sheets + annotated full-res suspect crops for selected items."""
     from PIL import Image, ImageDraw, ImageOps
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -726,7 +1248,7 @@ def build_contact_sheets(
     # Tile dimensions tuned for crisp readability without huge token footprint
     has_pairs = any(it.get("ref") for it in selected)
     if has_pairs:
-        tile_w, tile_h = 1100, 480
+        tile_w, tile_h = 1380, 440
     elif profile == "slide" or profile == "ole":
         tile_w, tile_h = 920, 540
     elif profile == "doc":
@@ -746,7 +1268,8 @@ def build_contact_sheets(
         "PASS": (45, 138, 104),
     }
 
-    # Export individual high-res suspect crops first
+    # Export individual high-res suspect crops (with red/amber finding boxes + optional zoomed ROI)
+    suspect_dpi = max(dpi, 150)
     for it in selected:
         if it["suspect"]:
             suspects_dir.mkdir(parents=True, exist_ok=True)
@@ -754,9 +1277,14 @@ def build_contact_sheets(
             if not safe_name.lower().endswith(".png"):
                 safe_name += ".png"
             sp = suspects_dir / safe_name
-            full_im = _render_item_pil(it, dpi=max(dpi, 150))
-            full_im.save(sp)
+            full_im = _render_item_pil(it, dpi=suspect_dpi)
+            ann_im, roi_im = _annotate_suspect_image(full_im, it, dpi=suspect_dpi)
+            ann_im.save(sp)
             suspect_paths.append(str(sp))
+            if roi_im is not None:
+                roi_p = suspects_dir / (Path(safe_name).stem + "__roi.png")
+                roi_im.save(roi_p)
+                suspect_paths.append(str(roi_p))
 
     n_sheets = max(1, math.ceil(len(selected) / per_sheet))
     for s_idx in range(n_sheets):
@@ -792,7 +1320,7 @@ def build_contact_sheets(
             im = _render_item_pil(it, dpi=dpi)
             if it.get("ref") and Path(it["ref"]).is_file():
                 ref_im = Image.open(it["ref"]).convert("RGB")
-                tile_im = _make_pairwise_tile(ref_im, im, tile_w - 4, tile_h - 4)
+                tile_im = _make_pairwise_tile(ref_im, im, tile_w - 4, tile_h - 4, ref_metrics=it.get("ref_metrics"))
                 sheet.paste(tile_im, (tx + 2, ty + header_h + 2))
             else:
                 fitted = ImageOps.contain(im, (tile_w - 8, tile_h - 8), Image.Resampling.LANCZOS)
@@ -852,6 +1380,20 @@ def run_audit(
             elif len(refs) == 1 and len(inputs) == 1:
                 ref_match = refs[0]
             im_item = audit_image(inp, profile=profile, ref_path=ref_match)
+            if refs and ref_match is None:
+                _add_finding(
+                    im_item["findings"],
+                    item=im_item["id"],
+                    severity="WARN",
+                    rule="VIS-REF-UNMATCHED",
+                    message=(
+                        f"Reference list supplied ({len(refs)} file(s)) but none matched `{inp.name}` "
+                        "by 1-to-1 count or stem — pass matching --ref count or aligned stems."
+                    ),
+                )
+                if im_item["verdict"] == "PASS":
+                    im_item["verdict"] = "WARN"
+                im_item["suspect"] = True
             if detected_profile == "auto":
                 detected_profile = "figure"
             all_items.append(im_item)
@@ -892,6 +1434,7 @@ def run_audit(
 
     if sheet:
         target_out = out_dir if out_dir is not None else (inputs[0].resolve().parent / ".qa_visual")
+        _clean_stale_sheet_outputs(target_out)
         if grid_override is not None:
             grid = grid_override
         elif any(it.get("ref") for it in selected_for_sheet):
@@ -910,10 +1453,15 @@ def run_audit(
         else:
             qa_status = "ALL_UNCHANGED"
 
-    # Update cache ONLY on Tier 2 (--sheet) or explicit --commit-cache
+    # Update cache ONLY on Tier 2 (--sheet) or explicit --commit-cache, and NEVER commit FAIL items
     if use_cache and cache_path is not None and (sheet or commit_cache):
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        new_hashes = {it["id"]: it["hash"] for it in all_items}
+        new_hashes = dict(prev_hashes)
+        for it in all_items:
+            if it["verdict"] == "FAIL":
+                new_hashes.pop(it["id"], None)
+            else:
+                new_hashes[it["id"]] = it["hash"]
         cache_path.write_text(
             json.dumps({"profile": detected_profile, "hashes": new_hashes}, indent=2),
             encoding="utf-8",

@@ -698,6 +698,33 @@ class TestLintTalkTyp(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse(bad_pdf.exists(), "--compile must not create PDF when lint fails")
 
+    def test_catches_latex_in_typst_math_and_font_compile_warning(self) -> None:
+        import shutil
+
+        dirty = (
+            "Bad math $\\gamma_2 = \\dfrac{\\mathbb{E}[(G-M)^4]}{\\sigma^4} - 3$ and $\\alpha \\approx 0$.\n"
+            'Clean math $gamma_2 = (bb(E)[(G-M)^4])/(sigma^4) - 3$ and string $"\\gamma"$ is ignored.\n'
+        )
+        rep = self.mod.lint_typst_text(dirty, tone_rules=[])
+        latex_hits = [f for f in rep["findings"] if f["rule"] == "TYP-LATEX-IN-MATH"]
+        self.assertEqual(rep["verdict"], "FAIL")
+        self.assertEqual(len(latex_hits), 2, rep["findings"])
+
+        typst_bin = shutil.which("typst") or str(Path.home() / ".local/bin/typst")
+        if Path(typst_bin).is_file():
+            with tempfile.TemporaryDirectory() as td:
+                d = Path(td)
+                font_typ = d / "missing_font.typ"
+                font_pdf = d / "missing_font.pdf"
+                font_typ.write_text(
+                    '#set text(font: "NonExistentFontXYZ12345")\n= Clean Heading\nHello world.\n',
+                    encoding="utf-8",
+                )
+                rc_strict = self.mod.main(
+                    [str(font_typ), "--no-tone-check", "--no-visual-audit", "--strict", "--profile", "doc", "--compile", str(font_pdf)]
+                )
+                self.assertEqual(rc_strict, 1, "--strict must block on typst unknown font warning")
+
 
 class TestSyncMetricsRevDiffAndPrlGates(unittest.TestCase):
     @classmethod
@@ -997,6 +1024,126 @@ class TestAuditVisual(unittest.TestCase):
             self.assertEqual(rep_ole["verdict"], "FAIL")
             self.assertIn("VIS-OLE-PLACEHOLDER", ole_rules)
             self.assertEqual(rep_ole["recommended_subagent_model"], "inherit")
+
+            # Unmatched --ref warns explicitly instead of silently skipping
+            rep_unmatched = self.mod.run_audit(
+                [good_fig, clip_fig],
+                profile="figure",
+                refs=[ole_bad],
+                use_cache=False,
+            )
+            self.assertIn("VIS-REF-UNMATCHED", {f["rule"] for f in rep_unmatched["findings"]})
+
+            # 3-column REF | CAND | DIFF heatmap tile width >= 1300
+            with Image.open(rep_clip["contact_sheets"][0]) as sh_im:
+                self.assertGreaterEqual(sh_im.width, 1350)
+
+    def test_math_fractions_no_false_overlap_stale_cleanup_and_doc_layout_rules(self) -> None:
+        if not self.has_deps:
+            self.skipTest("pymupdf/PIL/numpy not installed")
+        import shutil
+        import pymupdf
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+
+            # 1. Real Typst display fractions MUST produce zero VIS-TEXT-OVERLAP false positives
+            typst_bin = shutil.which("typst") or str(Path.home() / ".local/bin/typst")
+            if Path(typst_bin).is_file():
+                math_typ = d / "math_frac.typ"
+                math_pdf = d / "math_frac.pdf"
+                math_typ.write_text(
+                    "#set page(paper: \"a4\", margin: 2cm)\n"
+                    "= Fraction Stress Test\n"
+                    "$ gamma_1 = (bb(E)[(G - M)^3]) / (sigma^3), quad "
+                    "gamma_2 = (bb(E)[(G - M)^4]) / (sigma^4) - 3, quad "
+                    "C_4 = kappa_4 / M^4 = (kappa_4 / v^2) dot (v / M^2)^2 $\n",
+                    encoding="utf-8",
+                )
+                r = subprocess.run([typst_bin, "compile", str(math_typ), str(math_pdf)], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                rep_math = self.mod.run_audit([math_pdf], profile="doc", use_cache=False)
+                self.assertEqual(rep_math["verdict"], "PASS", rep_math["findings"])
+
+            # 2. Multi-column slide table (10 visual rows x 3 cols = 30 cells) MUST NOT trigger VIS-DENSE-SLIDE
+            table_pdf = d / "slide_table.pdf"
+            doc_t = pymupdf.open()
+            pg = doc_t.new_page(width=640, height=360)
+            for row in range(10):
+                y = 60 + row * 24
+                for col, x in enumerate((40, 230, 420)):
+                    pg.insert_text((x, y), f"Row {row} Col {col} value", fontsize=10)
+            doc_t.save(table_pdf)
+            doc_t.close()
+            rep_tbl = self.mod.run_audit([table_pdf], profile="slide", use_cache=False)
+            self.assertNotIn("VIS-DENSE-SLIDE", {f["rule"] for f in rep_tbl["findings"]})
+
+            # 3. Mid-document sparse page + bottom orphan heading + annotated suspect ROI crop
+            doc_pdf = d / "doc_layout.pdf"
+            doc_l = pymupdf.open()
+            p1 = doc_l.new_page(width=595, height=842)
+            for i in range(6):
+                p1.insert_text((72, 110 + i * 24), f"Body paragraph line {i} explaining results cleanly.", fontsize=10)
+            p1.insert_text((72, 715), "Section 2: Stranded Heading", fontsize=14)
+            p2 = doc_l.new_page(width=595, height=842)
+            p2.insert_text((72, 95), "Only two lines left before an accidental pagebreak.", fontsize=10)
+            p2.insert_text((72, 115), "Second short line.", fontsize=10)
+            p3 = doc_l.new_page(width=595, height=842)
+            for i in range(10):
+                p3.insert_text((72, 110 + i * 24), f"Final page full paragraph line {i} with normal density.", fontsize=10)
+            doc_l.save(doc_pdf)
+            doc_l.close()
+
+            out_dir = d / "qa_doc"
+            out_dir.mkdir()
+            # Plant stale sheet from an imaginary previous run to verify cleanup
+            stale_sheet = out_dir / "contact_sheet_02.png"
+            stale_sheet.write_bytes(TINY_PNG)
+
+            rep_doc = self.mod.run_audit([doc_pdf], profile="doc", out_dir=out_dir, use_cache=False, sheet=True)
+            doc_rules = {f["rule"] for f in rep_doc["findings"]}
+            self.assertIn("VIS-ORPHAN-HEADING", doc_rules)
+            self.assertIn("VIS-SPARSE-PAGE", doc_rules)
+            self.assertFalse(stale_sheet.exists(), "Stale contact_sheet_02.png must be cleaned before regenerating")
+            self.assertTrue(any(p.endswith("__roi.png") for p in rep_doc["suspect_images"]), rep_doc["suspect_images"])
+
+            # 4. FAIL page hash MUST NOT be committed to .qa_cache/
+            fail_pdf = d / "fail_cache.pdf"
+            doc_f = pymupdf.open()
+            pf = doc_f.new_page(width=640, height=360)
+            pf.insert_text((60, 120), "Colliding heading A", fontsize=14)
+            pf.insert_text((62, 121), "Colliding heading B", fontsize=14)
+            doc_f.save(fail_pdf)
+            doc_f.close()
+            cdir = d / ".qa_cache"
+            r_f1 = self.mod.run_audit([fail_pdf], profile="slide", cache_dir=cdir, out_dir=d / "qa_f", sheet=True)
+            self.assertEqual(r_f1["verdict"], "FAIL")
+            r_f2 = self.mod.run_audit([fail_pdf], profile="slide", cache_dir=cdir, out_dir=d / "qa_f", sheet=True)
+            self.assertEqual(r_f2["status"], "AUDITED")
+            self.assertEqual(r_f2["counts"]["changed"], 1)
+
+            # 5. Vector curve/divider vs text collision (VIS-TEXT-VECTOR-OVERLAP) + white-halo exemption
+            vec_pdf = d / "vector_overlap.pdf"
+            doc_v = pymupdf.open()
+            # Page 1: red vector curve slicing directly through unhaloed label -> MUST warn
+            pv1 = doc_v.new_page(width=595, height=400)
+            pv1.draw_polyline([(60, 120), (220, 150), (380, 180)], color=(0.85, 0.15, 0.15), width=1.5)
+            pv1.insert_text((170, 153), "Unhaloed curve label", fontsize=11)
+            # Page 2: same curve, but covered by a white halo rect before text + clean frame around text -> PASS
+            pv2 = doc_v.new_page(width=595, height=400)
+            pv2.draw_rect(pymupdf.Rect(50, 50, 500, 320), color=(0.1, 0.1, 0.1), width=1.0)
+            pv2.draw_polyline([(60, 120), (220, 150), (380, 180)], color=(0.85, 0.15, 0.15), width=1.5)
+            pv2.draw_rect(pymupdf.Rect(165, 138, 320, 160), color=None, fill=(1.0, 1.0, 1.0))
+            pv2.insert_text((170, 153), "Properly haloed label", fontsize=11)
+            pv2.insert_text((80, 260), "Clean label inside plot frame", fontsize=11)
+            doc_v.save(vec_pdf)
+            doc_v.close()
+
+            rep_vec = self.mod.run_audit([vec_pdf], profile="doc", use_cache=False)
+            p1_rules = {f["rule"] for f in rep_vec["items"][0]["findings"]}
+            p2_rules = {f["rule"] for f in rep_vec["items"][1]["findings"]}
+            self.assertIn("VIS-TEXT-VECTOR-OVERLAP", p1_rules, rep_vec["items"][0]["findings"])
+            self.assertNotIn("VIS-TEXT-VECTOR-OVERLAP", p2_rules, rep_vec["items"][1]["findings"])
 
 
 if __name__ == "__main__":
