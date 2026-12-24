@@ -975,6 +975,57 @@ def audit_pdf(
                         bbox=(36.0, last_y0, pw - 36.0, last_y1),
                     )
 
+            # Vertical rhythm / Gestalt proximity check: heading glued closer to following body than intra-paragraph leading
+        if eff_profile == "doc":
+            doc_lines = sorted(
+                [
+                    (b_idx, r[0], r[1], r[2], r[3], max_sz, txt)
+                    for b_idx, _, r, txt, _, max_sz, _ in lines_info
+                    if ph * 0.08 <= 0.5 * (r[1] + r[3]) <= ph * 0.90
+                ],
+                key=lambda rec: (rec[2], rec[1]),
+            )
+            prose_sz_list = [rec[5] for rec in doc_lines if rec[5] >= 8.5 and (rec[3] - rec[1]) > pw * 0.30]
+            if len(prose_sz_list) >= 4:
+                med_prose_sz = sorted(prose_sz_list)[len(prose_sz_list) // 2]
+                intra_gaps = [
+                    b[2] - a[4]
+                    for a, b in zip(doc_lines, doc_lines[1:])
+                    if abs(a[5] - med_prose_sz) < 0.8
+                    and abs(b[5] - med_prose_sz) < 0.8
+                    and abs(a[1] - b[1]) < 35.0
+                    and 0.5 <= (b[2] - a[4]) <= 12.0
+                ]
+                if intra_gaps:
+                    # Lower third tracks true intra-paragraph line leading even if paragraphs are separate blocks
+                    sorted_gaps = sorted(intra_gaps)
+                    med_line_gap = sorted_gaps[len(sorted_gaps) // 3]
+                    spacing_hits = 0
+                    for idx_dl in range(len(doc_lines) - 1):
+                        cur = doc_lines[idx_dl]
+                        nxt = doc_lines[idx_dl + 1]
+                        if (
+                            cur[5] >= med_prose_sz + 0.9
+                            and cur[5] <= med_prose_sz + 5.5
+                            and abs(nxt[5] - med_prose_sz) < 0.9
+                            and (nxt[3] - nxt[1]) > pw * 0.25
+                        ):
+                            g_below = nxt[2] - cur[4]
+                            if g_below < max(1.5, 0.75 * med_line_gap):
+                                spacing_hits += 1
+                                if spacing_hits <= 2:
+                                    _add_finding(
+                                        findings,
+                                        item=item_id,
+                                        severity="WARN",
+                                        rule="VIS-SPACING-INVERSION",
+                                        message=(
+                                            f"Heading '{cur[6][:28]}' sits closer to following body ({g_below:.1f} pt) "
+                                            f"than intra-paragraph leading ({med_line_gap:.1f} pt) — increase heading `below`."
+                                        ),
+                                        bbox=(min(cur[1], nxt[1]), cur[2], max(cur[3], nxt[3]), nxt[4]),
+                                    )
+
         if eff_profile == "slide":
             if body_chars > 1000 or visual_rows > 26:
                 _add_finding(

@@ -1156,6 +1156,21 @@ class TestAuditVisual(unittest.TestCase):
             rep_tc = self.mod.run_audit([touch_pdf], profile="doc", use_cache=False)
             self.assertIn("VIS-TEXT-TOUCH", {f["rule"] for f in rep_tc["findings"]}, rep_tc["findings"])
 
+            # 7. Heading glued closer to body than intra-paragraph leading MUST trigger WARN: VIS-SPACING-INVERSION
+            rhythm_pdf = d / "spacing_inversion.pdf"
+            doc_rh = pymupdf.open()
+            prh = doc_rh.new_page(width=595, height=842)
+            prh.insert_text((72, 120), "1.3 Heading Glued To Body", fontsize=12)
+            # Tight 1.0 pt gap below heading vs generous 6.0 pt gap between body lines
+            prh.insert_text((72, 132), "First body paragraph line with full width prose content here.", fontsize=10)
+            prh.insert_text((72, 148), "Second body paragraph line with generous normal line leading.", fontsize=10)
+            prh.insert_text((72, 164), "Third body paragraph line confirming normal intra-para gap.", fontsize=10)
+            prh.insert_text((72, 180), "Fourth body paragraph line confirming normal intra-para gap.", fontsize=10)
+            doc_rh.save(rhythm_pdf)
+            doc_rh.close()
+            rep_rh = self.mod.run_audit([rhythm_pdf], profile="doc", use_cache=False)
+            self.assertIn("VIS-SPACING-INVERSION", {f["rule"] for f in rep_rh["findings"]}, rep_rh["findings"])
+
 
 if __name__ == "__main__":
     unittest.main()
