@@ -36,6 +36,7 @@ runtime, and user sign-off checkpoints).
 | "按这几篇论文风格改配色 / 用截图三主色配互补色" | **Stage 2 (Round-2 HTML)** | `scripts/extract_palette.py`, `scripts/build_style_gallery.py --stage palette` |
 | "整篇文章的 Fig 配色有点乱，帮我梳理合理性" | **Stage 2b** | `references/style-presets-and-semantics.md` (Orthogonal Semantic Audit) |
 | "接受架构 X + 配色 Y，更新终稿图、Word 和图注" | **Stage 3** | 600 DPI + PDF/SVG export → `lint-manuscript --forbid-colors` → `.docx` rebuild |
+| "画机制图 / 架构图 / 流程图 / 原创矢量示意图 (SVG)" | **Vector Schematic Route** | `~/src/science-pub/references/vector-schematic-workflow.md`, `vector-schematic-style-rules.md`, `~/src/science-pub/scripts/audit_svg_schematic.py` |
 
 ## Deep Companion References (On-Demand Lookup)
 
@@ -203,13 +204,16 @@ open their deeper reference libraries only when a figure needs them:
      venues lead with a 1-sentence takeaway.
    - Update color wording verbatim without altering any number or citation;
      rebuild `.docx` and verify XML integrity.
-4. **Mechanical Layout Gate + Tier-2 Contact-Sheet Visual QA**:
-   - Run the object-level/raster layout gate (fails on missing font glyphs by
-     default) and generate the Tier-2 incremental contact sheet (`--sheet`, with
-     optional `--ref` for pairwise checks):
+4. **Mechanical Layout, Alignment & PDF Geometry Gates + Tier-2 Visual QA**:
+   - Run the object-level/raster layout gate, multi-panel `1.5 pt` alignment check (`require_matplotlib_panel_alignment()` / manifest CLI), vector PDF collision & effective text-size gates (catches sub/superscript size drops, stroked-line crossings, and non-selectable text), and generate the Tier-2 incremental contact sheet:
      ```bash
-     python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --run-script plot_fig1.py --venue aps
-     python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --png final/Fig*.png --expected-dpi 600 --sheet qa_final/
+     ~/miniconda3/bin/python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --run-script plot_fig1.py --venue aps
+     ~/miniconda3/bin/python3 ~/.agents/skills/paper-figure-style/scripts/audit_figure_layout.py --png final/Fig*.png --expected-dpi 600 --sheet qa_final/
+     ~/miniconda3/bin/python3 ~/src/science-pub/scripts/audit_panel_alignment.py <alignment_manifest.json>
+     ~/miniconda3/bin/python3 ~/src/science-pub/scripts/audit_figure_collisions.py final/Fig1.pdf --json-out qa_final/Fig1.collisions.json
+     ~/miniconda3/bin/python3 ~/src/science-pub/scripts/audit_pdf_text.py final/Fig1.pdf
+     # For any hand-built SVG schematic panel:
+     python3 ~/src/science-pub/scripts/audit_svg_schematic.py final/schematic.svg
      ```
    - Then dispatch **1 `inherit` read-only subagent** to sweep
      `qa_final/contact_sheet_*.png` (1 fast pass even when scripts are green)
@@ -256,3 +260,7 @@ open their deeper reference libraries only when a figure needs them:
   Architecture A semantic color matrix, and academic colorblind-safe palettes.
 - `references/ecosystem-and-absorbed-rules.md` — Mapping of absorbed rules and
   curated GitHub figure QA tooling.
+- Shared `~/src/science-pub/` schematic & PDF QA suite (shared with `research-talk-ppt`):
+  `references/vector-schematic-style-rules.md`, `references/vector-schematic-workflow.md`,
+  `scripts/audit_svg_schematic.py`, `scripts/audit_panel_alignment.py`,
+  `scripts/audit_figure_collisions.py`, `scripts/audit_pdf_text.py`.

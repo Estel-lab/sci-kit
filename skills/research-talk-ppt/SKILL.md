@@ -24,6 +24,8 @@ Academic presentation **architecture, fidelity, and handoff layer**. Defaults to
 - **Scientific argument & terminology**: `physics-paper-craft` (causal Results logic, physics-native terms, criterion-based conclusions).
 - **Talk presets & archetypes**: read [`references/scene-presets.md`](references/scene-presets.md) (`storyline-publishability`, `cross-disciplinary`, `outline-and-ole-pack`, `lab-meeting`, `journal-club`, `conference-defense`) and [`references/talk-patterns.md`](references/talk-patterns.md) when classifying a talk.
 - **Route B (`.pptx`), aesthetic checklist & Codex briefs**: read [`references/route-b-and-codex.md`](references/route-b-and-codex.md) before entering `/ppt-master`, auditing Stargazer+Tufte visual discipline, or invoking `codex-critic` (`plan` / `evidence`).
+- **Revision audit, companion readability & SVG/leak gates**: read [`references/revision-audit.md`](references/revision-audit.md) when auditing or revising an existing talk/handout (causal motivation, symbol & evolution-curve completeness, four-surface numeric/formula/visual–verbal parity, two-stage backup, stdlib SVG hygiene, and `pdftotext` stale-number zero-leak gate).
+- **Original vector schematics (mechanism / architecture / pipeline SVGs)**: read `~/src/science-pub/references/vector-schematic-style-rules.md` and `~/src/science-pub/references/vector-schematic-workflow.md`, and run `~/src/science-pub/scripts/audit_svg_schematic.py` before embedding any original `.svg` into slides or companion handouts.
 - **Low-level `.pptx` / figures / OLE**: `pptx`, `paper-figure-style`, `origin-publication-figures`, `origin-ppt-ole`, or manual `/gorden-ppt-skill` (fixed Chinese template shell).
 
 ---
@@ -54,6 +56,7 @@ Every number, error bar, curve, and citation must trace to a verified source:
        -o assets/prior_art_p3.png
    ```
 3. **OriginPro OLE slots**: Insert the exact matched 600 DPI PNG placeholder and record slide index + `.opju` graph name in `ole_slots.json`.
+4. **Original vector schematics (mandatory Nature-wireframe discipline)**: Before authoring any original `.svg` mechanism, architecture, or outline diagram, read `~/src/science-pub/references/vector-schematic-style-rules.md`. Draw on `#FFFFFF` with dark ink text, pale grey/outline for existing parts, **at most 1 primary accent for new components** (red only for errors/bottlenecks), concise labels (box name + at most 1 short line), real physical cross-sections/curves or cyclic agent loops instead of rounded multi-color SaaS cards or pill badges, and live `Noto Sans CJK SC` `<text>`. Pass `python3 ~/src/science-pub/scripts/audit_svg_schematic.py <schematic.svg>` before embedding.
 
 ---
 
@@ -82,7 +85,8 @@ Start from `~/src/science-pub/templates/touying_talk.typ` (`@preview/touying:0.6
    # Tier 2 — Final delivery (cleans stale sheets, .qa_cache/ diff, 2x2 contact sheet + red-box suspects):
    lint-talk-typ talk.typ --root . --strict --compile talk.pdf --qa-sheet qa_final/
    ```
-   On Tier-2 final delivery, dispatch **1 `flash` read-only subagent** to sweep `qa_final/contact_sheet_*.png` (even when scripts are all-green) and zoom into `qa_final/suspects/*.png` if any; never load full-deck page PNGs into main context.
+   - **Unavailable-gate rule**: If `lint-talk-typ` is missing or broken (e.g., unmounted symlink inside a sandbox), report the missing gate explicitly and run any repo-local presentation guardrail (`scripts/check_presentation.py` if present) rather than skipping silently.
+   - **Strict post-compile QA ordering**: Dispatch the **1 `flash` read-only subagent** strictly **after** all `.svg`/`.typ` edits and the final `typst compile` complete (never concurrently with pending figure rebuilds); sweep `qa_final/contact_sheet_*.png` (or compiled pages) and zoom into `qa_final/suspects/*.png` if any, verifying both geometric layout and vector-schematic visual discipline (white-canvas wireframe, single accent, no SaaS card/pill-badge clutter), while keeping full-deck page PNGs out of main context.
 2. **Codex Evidence Audit (`agy`-only)**: Before final handoff of major review/defense decks, run `codex-critic evidence` using the template in [`references/route-b-and-codex.md`](references/route-b-and-codex.md), report the report path and verdict verbatim, and reconcile each finding with evidence.
 3. **Stop here for PDF projection**. If editable `.pptx` / Origin OLE is required later, freeze the validated storyline and hand off once to **Route B** (never rely on `typ2pptx` for complex display equations).
 

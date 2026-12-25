@@ -45,6 +45,10 @@ Cross-check: (1) every numerical claim, denominator, and citation/DOI;
 BRIEF
 ```
 
+### Judgement-Based Content Review Checklist (Reviewer Gate)
+
+Apply the full checklist in [`revision-audit.md`](revision-audit.md) alongside mechanical linters for both main decks and companion handouts (covering causal motivation, verbatim attribution & no strawman, self-contained symbols/evolution curves, four-surface numeric/formula precision, visual–verbal parity, and two-stage engineering gates).
+
 ---
 
 ## 3. Route B — Editable `.pptx` Final (`/ppt-master` v8, explicit handoff only)
